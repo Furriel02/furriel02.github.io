@@ -40,7 +40,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .ui-hidden #top,.ui-hidden #bottom{opacity:0;pointer-events:none}
 #top,#bottom{transition:opacity .25s}
 
-#sheet{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));border-radius:24px;padding:18px 18px 20px;z-index:8;transform:translateY(120%);transition:transform .3s cubic-bezier(.2,.9,.3,1);max-width:520px;margin:0 auto}
+#sheet{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));border-radius:24px;padding:18px 18px 20px;z-index:8;transform:translateY(120%);transition:transform .3s cubic-bezier(.2,.9,.3,1);max-width:520px;margin:0 auto;max-height:80vh;overflow-y:auto}
 #sheet.open{transform:none}
 #sheet h3{margin:0 0 14px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
 .lbl{font-size:12px;color:var(--dim);margin:14px 0 8px}
@@ -99,6 +99,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
  <h3>Ajustes <button class="ico" id="closeSheet" aria-label="Fechar" style="width:36px;height:36px"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h3>
  <div class="lbl">Cor da energia</div>
  <div class="chips" id="colors"></div>
+ <div class="lbl">Câmera</div>
+ <div class="chips" id="cams"><button disabled>Abra a câmera primeiro</button></div>
  <div class="lbl">Dentro do portal e das caixas</div>
  <div class="chips" id="insides">
   <button data-v="termico" class="on">Térmico</button><button data-v="copia">Câmera</button><button data-v="negativo">Negativo</button><button data-v="pixel">Pixelado</button>
@@ -218,7 +220,12 @@ $('clear').onclick = () => { if (S.mode==='objetos'){ resetObjs(); toast('Objeto
 $('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
 cv.onclick = () => document.body.classList.remove('ui-hidden');
 $('flip').onclick = async () => {
- if (recorder) toggleRec(); S.facing = S.facing==='user' ? 'environment' : 'user'; save(); try { await startCam(); } catch(e){ toast('Não deu pra trocar a câmera'); } };
+ if (recorder) toggleRec();
+ if (PHONE || cams.length < 2){ S.cam = null; S.facing = S.facing==='user' ? 'environment' : 'user'; }
+ else { const i = cams.findIndex(c => c.deviceId === curCam); S.cam = cams[(i+1) % cams.length].deviceId; }
+ save();
+ try { await startCam(); toast(camName()); } catch(e){ toast('Não deu pra trocar a câmera'); }
+};
 
 function toggleRec(){
  if (recorder){ recorder.stop(); recorder = null; $('shutter').classList.remove('on'); $('rec-pill').classList.remove('on'); return; }
@@ -624,7 +631,7 @@ let lastT = performance.now();
 function draw(landmarks, now){
  if (video.videoWidth){ const [w,h] = fit(); if (w !== cv.width || h !== cv.height){ sizeCanvases(); strokes = []; boxes = []; } }
  const W = cv.width, H = cv.height, dt = Math.min(.1, (now-lastT)/1000); lastT = now;
- const mir = S.facing==='user';
+ const mir = mirror;
  g.setTransform(mir?-1:1,0,0,1,mir?W:0,0); g.drawImage(video,0,0,W,H); g.setTransform(1,0,0,1,0,0);
  if (S.mode==='portal' || S.mode==='caixas' || S.mode==='gestos') cg.drawImage(cv,0,0);
  const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H}))).sort((a,b) => a[0].x-b[0].x);
@@ -645,13 +652,51 @@ function draw(landmarks, now){
 const MAXSIDE = 960;
 function fit(){ const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, MAXSIDE/Math.max(vw,vh)); return [Math.round(vw*k), Math.round(vh*k)]; }
 function sizeCanvases(){ const [w,h] = fit(); cv.width = cam.width = w; cv.height = cam.height = h; }
+// ---------- escolha de câmera (PC com DroidCam, OBS, webcam etc.) ----------
+const PHONE = /iPhone|iPad|Android/i.test(navigator.userAgent);
+let cams = [], curCam = null, mirror = true, blankT = null;
+const camName = () => { const c = cams.find(c => c.deviceId === curCam); return c ? (c.label || 'Câmera') : 'Câmera'; };
+async function listCams(){
+ try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch(e){ cams = []; }
+ const el = $('cams');
+ el.innerHTML = cams.map((c,i) => `<button data-id="${i}"></button>`).join('') || '<button disabled>Nenhuma câmera encontrada</button>';
+ cams.forEach((c,i) => { const b = el.children[i]; b.textContent = c.label || `Câmera ${i+1}`; b.classList.toggle('on', c.deviceId === curCam); });
+}
+$('cams').onclick = async e => {
+ const b = e.target.closest('button[data-id]'); if (!b) return;
+ S.cam = cams[+b.dataset.id].deviceId; save();
+ try { await startCam(); toast(camName()); } catch(err){ toast('Essa câmera não abriu. Ela pode estar em uso por outro programa'); }
+};
+function checkBlank(){
+ clearTimeout(blankT);
+ blankT = setTimeout(() => {
+  if (!video.videoWidth) return;
+  const t = document.createElement('canvas'); t.width = t.height = 16; const x = t.getContext('2d');
+  x.drawImage(video, 0, 0, 16, 16);
+  const d = x.getImageData(0,0,16,16).data; let m = 0, q = 0;
+  for (let i=0; i<d.length; i+=4){ const l = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11; m += l; q += l*l; }
+  m /= 256; const sd = Math.sqrt(Math.max(0, q/256 - m*m));
+  if (sd < 4){ toast(cams.length > 1 ? 'Essa câmera está sem imagem. Escolha outra em Ajustes' : 'A câmera está sem imagem'); if (cams.length > 1) sheet(true); }
+ }, 2000);
+}
 async function startCam(){
  if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
- video.srcObject = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:S.facing, width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30}}});
+ const v = {width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30}};
+ let stream;
+ if (S.cam){
+  try { stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{...v, deviceId:{exact:S.cam}}}); }
+  catch(e){ S.cam = null; save(); }                    // câmera salva sumiu: usa a padrão
+ }
+ if (!stream) stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{...v, facingMode:S.facing}});
+ video.srcObject = stream;
  await video.play();
  if (!video.videoWidth) await new Promise(ok => video.onloadedmetadata = ok);
+ const st = stream.getVideoTracks()[0].getSettings();
+ curCam = st.deviceId || null;
+ mirror = st.facingMode ? st.facingMode !== 'environment' : S.facing !== 'environment';
  sizeCanvases();
  boxes = []; drags = []; orbs.length = 0; strokes = []; cur = [];
+ listCams(); checkBlank();
 }
 
 let tracker, MP = null, seg = null, segLoading = false;
