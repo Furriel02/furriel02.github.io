@@ -11,7 +11,7 @@
 <style>
 :root{--glass:rgba(12,16,28,.55);--line:rgba(255,255,255,.14);--ink:#fff;--dim:rgba(255,255,255,.65);--acc:#4cc3ff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:#05070d;color:var(--ink);font:15px/1.4 Sora,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+html,body{margin:0;height:100%;touch-action:manipulation;overscroll-behavior:none;background:#05070d;color:var(--ink);font:15px/1.4 Sora,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
 .glass{background:var(--glass);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);border:1px solid var(--line)}
@@ -147,7 +147,27 @@ const save = () => { try { localStorage.setItem('maos', JSON.stringify(S)); } ca
 
 let strokes = [], cur = [];
 let frameOn = false, lastTwo = 0, boxes = [], drags = [], recorder = null, recStart = 0, lastSeen = 0;
-const pinched = [], orbs = [];
+const orbs = [], slotPos = [null,null], slotSeen = [0,0], slotPinch = [false,false];
+const palm = h => ({x:(h[0].x+h[5].x+h[9].x+h[17].x)/4, y:(h[0].y+h[5].y+h[9].y+h[17].y)/4});
+function toSlots(hands, now){
+ const out = [undefined,undefined], used = new Set(), pairs = [];
+ const cs = hands.map(palm);
+ for (let s=0; s<2; s++){
+  if (slotPos[s] && now-slotSeen[s] > 600) slotPos[s] = null;
+  if (slotPos[s]) cs.forEach((c,i) => pairs.push([Math.hypot(c.x-slotPos[s].x, c.y-slotPos[s].y), s, i]));
+ }
+ pairs.sort((a,b) => a[0]-b[0]);
+ for (const [,s,i] of pairs) if (!out[s] && !used.has(i)){ out[s] = hands[i]; used.add(i); }
+ hands.forEach((h,i) => { if (used.has(i)) return; const s = out[0] ? 1 : out[1] ? 0 : (slotPos[0] ? 1 : 0); if (!out[s]){ out[s] = h; used.add(i); } });
+ out.forEach((h,s) => {
+  if (h){
+   slotPos[s] = palm(h); slotSeen[s] = now;
+   const r = dist(h[4],h[8])/dist(h[0],h[9]);
+   h.pinch = slotPinch[s] = slotPinch[s] ? r<.45 : r<.3;
+  } else slotPinch[s] = false;
+ });
+ return out;
+}
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
 const mid  = (a,b) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
 const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
@@ -189,7 +209,8 @@ $('opts').onclick = () => sheet(true); $('closeSheet').onclick = $('scrim').oncl
 $('clear').onclick = () => { boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; toast('Limpo'); };
 $('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
 cv.onclick = () => document.body.classList.remove('ui-hidden');
-$('flip').onclick = async () => { S.facing = S.facing==='user' ? 'environment' : 'user'; save(); try { await startCam(); } catch(e){ toast('Não deu pra trocar a câmera'); } };
+$('flip').onclick = async () => {
+ if (recorder) toggleRec(); S.facing = S.facing==='user' ? 'environment' : 'user'; save(); try { await startCam(); } catch(e){ toast('Não deu pra trocar a câmera'); } };
 
 function toggleRec(){
  if (recorder){ recorder.stop(); recorder = null; $('shutter').classList.remove('on'); $('rec-pill').classList.remove('on'); return; }
@@ -200,7 +221,7 @@ function toggleRec(){
  r.onstop = () => {
   const blob = new Blob(chunks, {type:r.mimeType}), a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'maos-magicas.' + (r.mimeType.includes('mp4') ? 'mp4' : 'webm');
-  document.body.append(a); a.click(); a.remove();
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   toast('Vídeo salvo nos Downloads');
  };
  r.start(); recorder = r; recStart = performance.now();
@@ -243,6 +264,7 @@ function isOpen(h){
 function esfera(hands, dt, t){
  const col = COLORS[S.color];
  hands.forEach((h,i) => {
+  if (!h) return;
   const o = orbs[i] || (orbs[i] = {charge:0, x:0, y:0, r:0, parts:[]});
   const size = dist(h[0],h[9]);
   const cx = (h[0].x+h[5].x+h[9].x+h[13].x+h[17].x)/5, cy = (h[0].y+h[5].y+h[9].y+h[13].y+h[17].y)/5;
@@ -294,7 +316,7 @@ function portal(hands, now){
   lastTwo = now;
   const [L,R] = hands;
   const size = (dist(L[0],L[9]) + dist(R[0],R[9]))/2;
-  if (pinched[0] && pinched[1] && dist(L[8],R[8]) < size*1.5) frameOn = true;
+  if (L.pinch && R.pinch && dist(L[8],R[8]) < size*1.5) frameOn = true;
   if (!frameOn) return;
   const q = [L[8], R[8], R[4], L[4]].map(p => ({x:p.x, y:p.y}));
   for (const [a,b] of [[0,3],[1,2]]) if (dist(q[a],q[b]) < 60){ const m = mid(q[a],q[b]); q[a] = {x:m.x,y:m.y-30}; q[b] = {x:m.x,y:m.y+30}; }
@@ -310,7 +332,7 @@ function toBox(d){
  return {x:Math.min(d.start.x,d.end.x), y:Math.min(d.start.y,d.end.y), w:Math.max(40,Math.abs(w)), h:Math.max(40,Math.abs(h))};
 }
 function caixas(hands){
- const pts = hands.map((h,i) => pinched[i] ? mid(h[4],h[8]) : null).filter(Boolean), next = [];
+ const pts = hands.map(h => h.pinch ? mid(h[4],h[8]) : null).filter(Boolean), next = [];
  for (const d of drags){
   let best = -1;
   pts.forEach((p,i) => { if (dist(p,d.end)<250 && (best<0 || dist(p,d.end)<dist(pts[best],d.end))) best = i; });
@@ -335,6 +357,7 @@ function desenhar(hands){
  const col = COLORS[S.color], W = Math.min(cv.width,cv.height);
  const cursors = [];
  hands.forEach((h,i) => {
+  if (!h){ cur[i] = null; return; }
   const size = dist(h[0],h[9]);
   const idx = up(h,8,6), midF = up(h,12,10), ring = up(h,16,14);
   if (isOpen(h) && up(h,4,2)){                      // mão aberta: borracha
@@ -360,7 +383,6 @@ function desenhar(hands){
    cur[i] = {last:pt}; if (idx) cursors.push({x:pt.x, y:pt.y, r:W*.025, mode:'hover'});
   }
  });
- cur.length = hands.length;
  g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = g.lineJoin = 'round';
  for (const [w,a,white] of [[W*.045,.18,0],[W*.022,.55,0],[W*.008,.95,1]]){
   for (const st of strokes){
@@ -389,20 +411,22 @@ function drawHands(hands){
 
 let lastT = performance.now();
 function draw(landmarks, now){
+ if (video.videoWidth && (video.videoWidth !== cv.width || video.videoHeight !== cv.height)){
+  cv.width = cam.width = video.videoWidth; cv.height = cam.height = video.videoHeight; strokes = []; boxes = [];
+ }
  const W = cv.width, H = cv.height, dt = Math.min(.1, (now-lastT)/1000); lastT = now;
  const mir = S.facing==='user';
  cg.setTransform(mir?-1:1,0,0,1,mir?W:0,0); cg.drawImage(video,0,0,W,H);
  g.drawImage(cam,0,0);
  const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H}))).sort((a,b) => a[0].x-b[0].x);
- pinched.length = hands.length;
- hands.forEach((h,i) => { const r = dist(h[4],h[8])/dist(h[0],h[9]); pinched[i] = pinched[i] ? r<.45 : r<.3; });
+ const slots = toSlots(hands, now);
  if (hands.length) lastSeen = now;
  const found = now-lastSeen < 1000;
  if (found !== $('hint').classList.contains('ok')) setHint(found);
- if (S.mode==='esfera') esfera(hands, dt, now/1000);
+ if (S.mode==='esfera') esfera(slots, dt, now/1000);
  else if (S.mode==='portal') portal(hands, now);
  else if (S.mode==='caixas') caixas(hands);
- else desenhar(hands);
+ else desenhar(slots);
  if (S.lines) drawHands(hands);
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
 }
@@ -428,14 +452,25 @@ try {
 } catch(e){
  $('load').textContent = 'Não carregou o detector. Confira a internet e recarregue.'; console.error(e);
 }
+let wake = null;
+async function keepAwake(){ try { wake = await navigator.wakeLock?.request('screen'); } catch(e){} }
+document.addEventListener('visibilitychange', async () => {
+ if (document.visibilityState !== 'visible' || $('start')) return;
+ keepAwake();
+ const t = video.srcObject && video.srcObject.getVideoTracks()[0];
+ if (!t || t.readyState === 'ended' || video.paused){ try { await startCam(); } catch(e){ toast('Toque em virar câmera pra religar'); } }
+});
 $('go').onclick = async () => {
  $('go').disabled = true; $('load').textContent = 'Permita o uso da câmera…';
  try { await startCam(); } catch(e){ $('go').disabled = false; $('load').textContent = 'Sem acesso à câmera. Libere nas permissões do navegador.'; return; }
- $('start').remove(); toast(HINTS[S.mode].replace(/<[^>]+>/g,''));
+ $('start').remove(); keepAwake(); toast(HINTS[S.mode].replace(/<[^>]+>/g,''));
  let last = -1, found = [];
  (function loop(){
   const now = performance.now();
-  if (video.currentTime !== last){ last = video.currentTime; found = tracker.detectForVideo(video, now).landmarks; }
+  if (video.readyState >= 2 && video.currentTime !== last){
+   last = video.currentTime;
+   try { found = tracker.detectForVideo(video, now).landmarks; } catch(e){ found = []; }
+  }
   draw(found, now);
   requestAnimationFrame(loop);
  })();
