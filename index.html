@@ -29,8 +29,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 #rec-pill.on{display:block}
 
 #bottom{position:fixed;left:0;right:0;bottom:0;padding:0 0 calc(18px + env(safe-area-inset-bottom));z-index:5;background:linear-gradient(transparent,rgba(0,0,0,.55) 40%)}
-#modes{display:flex;justify-content:center;gap:6px;padding:18px 12px 14px}
-#modes button{padding:8px 12px;border-radius:20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--dim);transition:.2s}
+#modes{display:flex;gap:6px;padding:18px 12px 14px;overflow-x:auto;scrollbar-width:none}#modes::-webkit-scrollbar{display:none}#modes>:first-child{margin-left:auto}#modes>:last-child{margin-right:auto}
+#modes button{flex:none;padding:8px 11px;border-radius:20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--dim);transition:.2s}
 #modes button.on{color:#000;background:#fff}
 #row{display:flex;align-items:center;justify-content:space-around;padding:0 24px}
 #shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
@@ -82,6 +82,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
   <button data-m="portal">Portal</button>
   <button data-m="caixas">Caixas</button>
   <button data-m="desenhar">Desenhar</button>
+  <button data-m="gestos">Gestos</button>
  </div>
  <div id="row">
   <button class="ico glass" id="clear" aria-label="Limpar"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
@@ -177,7 +178,8 @@ const HINTS = {
  esfera:'<b>Abra a mão</b> de frente pra câmera e segure pra carregar a esfera',
  portal:'<b>Pinça com as duas mãos</b> (polegar + indicador), junte e afaste',
  caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado',
- desenhar:'<b>Aponte o indicador</b> pra desenhar. Dois dedos = mover sem riscar. Mão aberta = apagar'
+ desenhar:'<b>Aponte o indicador</b> pra desenhar. Dois dedos = mover sem riscar. Mão aberta = apagar',
+ gestos:'<b>Six seven:</b> as duas mãos subindo e descendo alternado. Tente também joinha e coração com as mãos'
 };
 function setHint(found){
  $('hint').classList.toggle('ok', found);
@@ -187,7 +189,8 @@ function setMode(m){
  S.mode = m; frameOn = false; drags = []; save();
  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m===m));
  setHint(performance.now()-lastSeen < 1000);
- toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar'}[m]);
+ toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos'}[m]);
+ if (m==='gestos') loadSeg();
  cur = [];
 }
 let toastT;
@@ -399,6 +402,137 @@ function desenhar(hands){
  }
 }
 
+// ---------- gestos ----------
+const G = {ext:0, dir:0, rev:[], aura:0, thumb:0, fired:false, heartT:0, parts:[], cx:0, cy:0};
+const sc = document.createElement('canvas'), sg = sc.getContext('2d');           // câmera pequena p/ segmentar
+const mk = document.createElement('canvas'), mg = mk.getContext('2d');           // máscara da pessoa
+const tc = document.createElement('canvas'), tg = tc.getContext('2d');           // máscara colorida
+const tn = document.createElement('canvas'), ng = tn.getContext('2d');           // máscara borrada
+const pc = document.createElement('canvas'), pcg = pc.getContext('2d');          // pessoa recortada
+let maskOk = false, lastSeg = 0;
+function segment(now){
+ if (!seg) return;
+ const W = cv.width, H = cv.height, w = 160, h = Math.round(160*H/W);
+ if (sc.width!==w || sc.height!==h){ sc.width = mk.width = tc.width = w; sc.height = mk.height = tc.height = h; tn.width = 28; tn.height = Math.max(8, Math.round(28*h/w)); }
+ sg.drawImage(cam, 0, 0, w, h);
+ let res;
+ try { res = seg.segmentForVideo(sc, Math.max(now, lastSeg+1)); lastSeg = Math.max(now, lastSeg+1); } catch(e){ return; }
+ const m = res && res.confidenceMasks && res.confidenceMasks[0];
+ if (m){
+  const a = m.getAsFloat32Array(), img = mg.createImageData(w,h), d = img.data;
+  let sx = 0, sy = 0, sw = 0;
+  for (let i=0; i<a.length && i*4<d.length; i++){
+   const v = a[i]; d[i*4] = d[i*4+1] = d[i*4+2] = 255; d[i*4+3] = v*255;
+   if (v > .5){ sx += i%w; sy += (i/w)|0; sw++; }
+  }
+  mg.putImageData(img,0,0);
+  maskOk = sw > 50;
+  if (maskOk){ G.cx += ((sx/sw)/w*W - G.cx)*.3; G.cy += ((sy/sw)/h*H - G.cy)*.3; }
+ }
+ if (res && res.close) res.close();
+}
+function drawAura(hands, t){
+ const W = cv.width, H = cv.height, a = G.aura, col = COLORS[S.color];
+ g.fillStyle = `rgba(0,0,0,${.4*a})`; g.fillRect(0,0,W,H);
+ if (maskOk){
+  tg.globalCompositeOperation = 'source-over'; tg.clearRect(0,0,tc.width,tc.height); tg.drawImage(mk,0,0);
+  tg.globalCompositeOperation = 'source-in'; tg.fillStyle = rgba(col.glow,1); tg.fillRect(0,0,tc.width,tc.height);
+  ng.clearRect(0,0,tn.width,tn.height); ng.drawImage(tc,0,0,tn.width,tn.height);
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let k=0; k<4; k++){
+   const s = 1.06 + k*.07 + Math.sin(t*7+k*2)*.025, rise = H*(.015 + k*.03)*(1 + .4*Math.sin(t*9+k));
+   g.globalAlpha = a*(.55 - k*.11);
+   g.drawImage(tn, G.cx - G.cx*s, G.cy - G.cy*s - rise, W*s, H*s*(1 + k*.04));
+  }
+  g.restore();
+  if (pc.width!==W || pc.height!==H){ pc.width = W; pc.height = H; }
+  pcg.globalCompositeOperation = 'source-over'; pcg.clearRect(0,0,W,H); pcg.drawImage(cam,0,0);
+  pcg.globalCompositeOperation = 'destination-in'; pcg.drawImage(mk,0,0,W,H);
+  g.drawImage(pc,0,0);
+ } else {                                             // sem máscara: aura em volta das mãos
+  const c = hands.length ? hands.map(palm).reduce((p,q) => ({x:p.x+q.x/hands.length, y:p.y+q.y/hands.length}), {x:0,y:0}) : {x:W/2,y:H/2};
+  const R = Math.max(W,H)*.45, gr = g.createRadialGradient(c.x,c.y+R*.2,R*.1,c.x,c.y+R*.2,R);
+  gr.addColorStop(0, rgba(col.glow,.7*a)); gr.addColorStop(1, rgba(col.glow,0));
+  g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = gr; g.fillRect(0,0,W,H); g.restore();
+ }
+}
+function bigText(txt, x, y, size, alpha, rot){
+ const col = COLORS[S.color];
+ g.save(); g.translate(x,y); g.rotate(rot||0); g.globalAlpha = alpha;
+ g.font = `800 ${size|0}px Sora, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+ g.shadowColor = rgba(col.glow,1); g.shadowBlur = size*.35;
+ g.lineWidth = size*.08; g.strokeStyle = rgba(col.glow,1); g.strokeText(txt,0,0);
+ g.fillStyle = '#fff'; g.fillText(txt,0,0);
+ g.restore();
+}
+function heartPath(x,y,s){
+ g.beginPath(); g.moveTo(x,y+s*.35);
+ g.bezierCurveTo(x-s*.9,y-s*.25,x-s*.45,y-s*.95,x,y-s*.4);
+ g.bezierCurveTo(x+s*.45,y-s*.95,x+s*.9,y-s*.25,x,y+s*.35); g.closePath();
+}
+function thumbsUp(h){
+ const s = dist(h[0],h[9]);
+ return h[4].y < h[3].y && h[3].y < h[2].y && h[4].y < h[5].y - s*.35 && !up(h,8,6) && !up(h,12,10) && !up(h,16,14) && !up(h,20,18);
+}
+function gestos(hands, dt, now){
+ const t = now/1000, W = Math.min(cv.width,cv.height);
+ // six seven: mãos alternando pra cima e pra baixo
+ let six = false, L, R, sz = 0;
+ if (hands.length===2){
+  [L,R] = hands; sz = (dist(L[0],L[9]) + dist(R[0],R[9]))/2;
+  const d = (palm(L).y - palm(R).y)/sz, thr = .35;
+  if (G.dir >= 0){ if (d > G.ext) G.ext = d; else if (d < G.ext-thr){ G.dir = -1; G.ext = d; G.rev.push(now); } }
+  if (G.dir < 0){ if (d < G.ext) G.ext = d; else if (d > G.ext+thr){ G.dir = 1; G.ext = d; G.rev.push(now); } }
+ }
+ G.rev = G.rev.filter(x => now-x < 1300);
+ six = hands.length===2 && G.rev.length >= 2;
+ G.aura = Math.max(0, Math.min(1, G.aura + (six ? dt*3.5 : -dt*1.6)));
+ if (G.aura > 0){
+  if (seg && now-lastSeg > 30) segment(now);
+  drawAura(hands, t);
+  if (L){
+   const s = sz*1.25*(.6 + .4*G.aura);
+   bigText('6', palm(L).x, Math.min(L[8].y,L[12].y) - s*.6, s*(1 + Math.sin(t*12)*.06), G.aura, -.12);
+   bigText('7', palm(R).x, Math.min(R[8].y,R[12].y) - s*.6, s*(1 + Math.cos(t*12)*.06), G.aura, .12);
+  }
+ } else maskOk = false;
+ // joinha: chuva de confete
+ const th = hands.find(thumbsUp);
+ G.thumb = th ? G.thumb + dt : 0;
+ if (th && G.thumb > .35){
+  const s = dist(th[0],th[9]);
+  if (!G.fired){ G.fired = true; for (let i=0; i<90; i++){ const a = Math.random()*7, v = W*(.4+Math.random()*.9); G.parts.push({k:'c', x:th[4].x, y:th[4].y, vx:Math.cos(a)*v, vy:Math.sin(a)*v - W*.5, life:1.6+Math.random(), rot:Math.random()*7, hue:Math.random()*360}); } }
+  bigText('BOA!', th[4].x, th[4].y - s*1.1, s*1.1, Math.min(1, (G.thumb-.35)*5), -.08);
+ } else if (!th) G.fired = false;
+ // coração com as mãos
+ if (L){
+  const ok = dist(L[8],R[8]) < sz*.6 && dist(L[4],R[4]) < sz*.7 && (L[8].y+R[8].y)/2 < (L[4].y+R[4].y)/2 - sz*.35;
+  if (ok){
+   const cx = (L[8].x+R[8].x+L[4].x+R[4].x)/4, cy = (L[8].y+R[8].y+L[4].y+R[4].y)/4;
+   const gr = g.createRadialGradient(cx,cy,0,cx,cy,sz*1.4);
+   gr.addColorStop(0,'rgba(255,80,150,.75)'); gr.addColorStop(1,'rgba(255,80,150,0)');
+   g.save(); g.globalCompositeOperation = 'lighter'; g.fillStyle = gr; g.beginPath(); g.arc(cx,cy,sz*1.4,0,7); g.fill(); g.restore();
+   G.heartT += dt;
+   while (G.heartT > .07){ G.heartT -= .07; G.parts.push({k:'h', x:cx + (Math.random()-.5)*sz, y:cy, vx:(Math.random()-.5)*W*.15, vy:-W*(.25+Math.random()*.3), life:2, s:sz*(.25+Math.random()*.35), rot:(Math.random()-.5)*.6}); }
+  }
+ }
+ // partículas
+ g.save();
+ G.parts = G.parts.filter(p => {
+  p.life -= dt; if (p.life <= 0) return false;
+  p.x += p.vx*dt; p.y += p.vy*dt;
+  if (p.k==='c'){ p.vy += W*1.4*dt; p.vx *= .985; p.rot += dt*8;
+   g.globalAlpha = Math.min(1,p.life); g.fillStyle = `hsl(${p.hue},95%,60%)`;
+   g.translate(p.x,p.y); g.rotate(p.rot); g.fillRect(-W*.012,-W*.006,W*.024,W*.012); g.setTransform(1,0,0,1,0,0);
+  } else {
+   g.globalAlpha = Math.min(1,p.life); g.fillStyle = '#ff4d8d'; g.shadowColor = '#ff4d8d'; g.shadowBlur = 12;
+   g.translate(p.x,p.y); g.rotate(p.rot); heartPath(0,0,p.s); g.fill(); g.setTransform(1,0,0,1,0,0); g.shadowBlur = 0;
+  }
+  return true;
+ });
+ g.restore();
+}
+
 function drawHands(hands){
  const c = COLORS[S.color];
  for (const h of hands){
@@ -426,7 +560,8 @@ function draw(landmarks, now){
  if (S.mode==='esfera') esfera(slots, dt, now/1000);
  else if (S.mode==='portal') portal(hands, now);
  else if (S.mode==='caixas') caixas(hands);
- else desenhar(slots);
+ else if (S.mode==='desenhar') desenhar(slots);
+ else gestos(hands, dt, now);
  if (S.lines) drawHands(hands);
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
 }
@@ -440,12 +575,20 @@ async function startCam(){
  boxes = []; drags = []; orbs.length = 0; strokes = []; cur = [];
 }
 
-let tracker;
+let tracker, MP = null, seg = null, segLoading = false;
+async function loadSeg(){
+ if (seg || segLoading || !MP || !MP.ImageSegmenter) return;
+ segLoading = true;
+ const opt = delegate => ({baseOptions:{delegate, modelAssetPath:'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite'}, runningMode:'VIDEO', outputConfidenceMasks:true, outputCategoryMask:false});
+ try { seg = await MP.ImageSegmenter.createFromOptions(MP.files, opt('GPU')).catch(() => MP.ImageSegmenter.createFromOptions(MP.files, opt('CPU'))); }
+ catch(e){ console.warn('sem aura de corpo', e); }
+}
 setMode(S.mode); $('toast').classList.remove('on');
 try {
  const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
- const {HandLandmarker, FilesetResolver} = await import(base + '/vision_bundle.mjs');
+ const {HandLandmarker, FilesetResolver, ImageSegmenter} = await import(base + '/vision_bundle.mjs');
  const files = await FilesetResolver.forVisionTasks(base + '/wasm');
+ MP = {ImageSegmenter, files}; if (S.mode==='gestos') loadSeg();
  const opt = delegate => ({baseOptions:{delegate, modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}, runningMode:'VIDEO', numHands:2});
  tracker = await HandLandmarker.createFromOptions(files, opt('GPU')).catch(() => HandLandmarker.createFromOptions(files, opt('CPU')));
  $('go').disabled = false; $('go').textContent = 'Abrir câmera'; $('load').textContent = '';
