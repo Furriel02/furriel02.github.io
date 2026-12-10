@@ -85,9 +85,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
   <button data-m="desenhar">Desenhar</button>
   <button data-m="gestos">Gestos</button>
   <button data-m="objetos">Objetos</button>
+  <button data-m="jogo">Jogo 2P</button>
  </div>
  <div id="row">
   <button class="ico glass" id="clear" aria-label="Limpar"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+  <button class="ico glass" id="undo" aria-label="Desfazer" hidden><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
   <button class="ico glass" id="add" aria-label="Adicionar objeto" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button id="shutter" aria-label="Gravar"><i></i></button>
   <button class="ico glass" id="hide" aria-label="Esconder botões"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20 20 4"/></svg></button>
@@ -99,6 +101,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
  <h3>Ajustes <button class="ico" id="closeSheet" aria-label="Fechar" style="width:36px;height:36px"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h3>
  <div class="lbl">Cor da energia</div>
  <div class="chips" id="colors"></div>
+ <div class="lbl">Pincel do desenho</div>
+ <div class="chips" id="brushes"><button data-v="fino">Fino</button><button data-v="medio">Médio</button><button data-v="grosso">Grosso</button><button data-v="arco">Arco-íris</button></div>
  <div class="lbl">Câmera</div>
  <div class="chips" id="cams"><button disabled>Abra a câmera primeiro</button></div>
  <div class="lbl">Dentro do portal e das caixas</div>
@@ -168,13 +172,22 @@ function toSlots(hands, now){
  out.forEach((h,s) => {
   if (h){
    slotPos[s] = palm(h); slotSeen[s] = now;
-   const r = dist(h[4],h[8])/dist(h[0],h[9]);
-   h.pinch = slotPinch[s] = slotPinch[s] ? r<.45 : r<.3;
+   const r = dist3(h[4],h[8])/handSize(h);
+   h.pinch = slotPinch[s] = slotPinch[s] ? r<.32 : r<.2;
   } else slotPinch[s] = false;
  });
  return out;
 }
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+const dist3 = (a,b) => Math.hypot(a.x-b.x, a.y-b.y, (a.z||0)-(b.z||0));
+function bendCos(h,a,b,c){
+ const ux = h[b].x-h[a].x, uy = h[b].y-h[a].y, uz = (h[b].z||0)-(h[a].z||0);
+ const wx = h[c].x-h[b].x, wy = h[c].y-h[b].y, wz = (h[c].z||0)-(h[b].z||0);
+ return (ux*wx+uy*wy+uz*wz) / (Math.hypot(ux,uy,uz)*Math.hypot(wx,wy,wz) + 1e-6);
+}
+const up = (h,tip,pip) => bendCos(h,pip-1,pip,tip) > .7 && dist3(h[tip],h[0]) > dist3(h[pip],h[0]);
+const handSize = h => Math.max(dist3(h[0],h[9]), dist3(h[5],h[17])*1.4);
+const fingersUp = h => [[8,6],[12,10],[16,14],[20,18]].filter(([t,p]) => up(h,t,p)).length;
 const mid  = (a,b) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
 const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
 
@@ -183,7 +196,8 @@ const HINTS = {
  esfera:'<b>Abra a mão</b> de frente pra câmera e segure pra carregar a esfera',
  portal:'<b>Pinça com as duas mãos</b> (polegar + indicador), junte e afaste',
  caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado',
- desenhar:'<b>Aponte o indicador</b> pra desenhar. Dois dedos = mover sem riscar. Mão aberta = apagar',
+ desenhar:'<b>Faça pinça</b> (polegar + indicador) pra desenhar. Solte pra mover. Punho fechado = borracha',
+ jogo:'<b>Pong pra dois:</b> cada um levanta uma mão de um lado da tela e mexe pra cima e pra baixo pra rebater',
  objetos:'<b>Faça pinça em cima</b> de um objeto pra pegar, arraste e solte onde quiser. Botão + adiciona mais',
  gestos:'<b>Six seven:</b> as duas mãos subindo e descendo alternado. Tente também joinha e coração com as mãos'
 };
@@ -195,8 +209,9 @@ function setMode(m){
  S.mode = m; frameOn = false; drags = []; save();
  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m===m));
  setHint(performance.now()-lastSeen < 1000);
- toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos', objetos:'Objetos'}[m]);
- $('add').hidden = m!=='objetos';
+ toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos', objetos:'Objetos', jogo:'Pong pra dois'}[m]);
+ if (m==='jogo') resetGame();
+ $('add').hidden = m!=='objetos'; $('undo').hidden = m!=='desenhar';
  if (m==='gestos') loadSeg();
  cur = [];
 }
@@ -208,15 +223,17 @@ $('colors').innerHTML = COLORS.map((c,i) => `<button class="sw" data-i="${i}" ar
 function syncSheet(){
  document.querySelectorAll('#colors button').forEach(b => b.classList.toggle('on', +b.dataset.i===S.color));
  document.querySelectorAll('#insides button').forEach(b => b.classList.toggle('on', b.dataset.v===S.inside));
+ document.querySelectorAll('#brushes button').forEach(b => b.classList.toggle('on', b.dataset.v==='arco' ? !!S.rainbow : b.dataset.v===(S.brush||'medio')));
  $('tLines').classList.toggle('on', S.lines); $('tGlow').classList.toggle('on', S.glow);
 }
 $('colors').onclick = e => { const b = e.target.closest('button'); if (b){ S.color = +b.dataset.i; save(); syncSheet(); } };
 $('insides').onclick = e => { const b = e.target.closest('button'); if (b){ S.inside = b.dataset.v; save(); syncSheet(); } };
+$('brushes').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.v==='arco') S.rainbow = !S.rainbow; else S.brush = b.dataset.v; save(); syncSheet(); };
 $('tLines').onclick = () => { S.lines = !S.lines; save(); syncSheet(); };
 $('tGlow').onclick = () => { S.glow = !S.glow; save(); syncSheet(); };
 const sheet = open => { $('sheet').classList.toggle('open', open); $('scrim').classList.toggle('on', open); };
 $('opts').onclick = () => sheet(true); $('closeSheet').onclick = $('scrim').onclick = () => sheet(false);
-$('clear').onclick = () => { if (S.mode==='objetos'){ resetObjs(); toast('Objetos de volta ao início'); return; } boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; toast('Limpo'); };
+$('clear').onclick = () => { if (S.mode==='jogo'){ resetGame(); toast('Placar zerado'); return; } if (S.mode==='objetos'){ resetObjs(); toast('Objetos de volta ao início'); return; } boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; inkDirty = true; toast('Limpo'); };
 $('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
 cv.onclick = () => document.body.classList.remove('ui-hidden');
 $('flip').onclick = async () => {
@@ -270,11 +287,7 @@ function outline(path){
  g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(); g.restore();
 }
 
-function isOpen(h){
- let n = 0;
- for (const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]]) if (dist(h[tip],h[0]) > dist(h[pip],h[0])*1.12) n++;
- return n >= 3;
-}
+const isOpen = h => fingersUp(h) >= 3;
 
 function esfera(hands, dt, t){
  const col = COLORS[S.color];
@@ -367,52 +380,74 @@ function caixas(hands){
  });
 }
 
-const up = (h,tip,pip) => dist(h[tip],h[0]) > dist(h[pip],h[0])*1.12;
+// pinça = caneta no papel; mão normal = mira; punho fechado = borracha
+const ink = document.createElement('canvas'), ig = ink.getContext('2d');
+let inkDirty = true;
+const BRUSH = {fino:.6, medio:1, grosso:1.8};
+const strokeCol = (st,a) => st.hue != null ? `hsla(${st.hue},100%,65%,${a})` : rgba(COLORS[st.c].mid, a);
+function smoothPath(ctx, p){
+ ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
+ for (let i=1; i<p.length-1; i++) ctx.quadraticCurveTo(p[i].x, p[i].y, (p[i].x+p[i+1].x)/2, (p[i].y+p[i+1].y)/2);
+ ctx.lineTo(p[p.length-1].x, p[p.length-1].y);
+}
+function paintStroke(ctx, st){
+ if (st.pts.length < 2) return;
+ const W = Math.min(cv.width,cv.height), b = BRUSH[st.b] || 1;
+ ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = ctx.lineJoin = 'round';
+ for (const [w,a,white] of [[.04,.16,0],[.02,.5,0],[.007,.95,1]]){
+  ctx.strokeStyle = white ? 'rgba(255,255,255,.95)' : strokeCol(st,a); ctx.lineWidth = Math.max(2, W*w*b);
+  smoothPath(ctx, st.pts); ctx.stroke();
+ }
+ ctx.restore();
+}
+function rebuildInk(){
+ if (ink.width !== cv.width || ink.height !== cv.height){ ink.width = cv.width; ink.height = cv.height; }
+ ig.clearRect(0,0,ink.width,ink.height);
+ for (const st of strokes) if (!st.live) paintStroke(ig, st);
+ inkDirty = false;
+}
+let hueNext = Math.random()*360;
 function desenhar(hands){
  const col = COLORS[S.color], W = Math.min(cv.width,cv.height);
  const cursors = [];
  hands.forEach((h,i) => {
-  if (!h){ cur[i] = null; return; }
-  const size = dist(h[0],h[9]);
-  const idx = up(h,8,6), midF = up(h,12,10), ring = up(h,16,14);
-  if (isOpen(h) && up(h,4,2)){                      // mão aberta: borracha
-   cur[i] = null;
-   const c = {x:(h[0].x+h[9].x)/2, y:(h[0].y+h[9].y)/2}, rad = size*1.1;
-   const out = [];
+  const st0 = cur[i] && cur[i].st;
+  if (!h){ if (st0){ st0.live = false; paintStroke(ig, st0); } cur[i] = null; return; }
+  const size = handSize(h);
+  if (fingersUp(h) === 0 && !h.pinch && dist3(h[8],h[0]) < size*1.1){      // punho: borracha
+   if (st0){ st0.live = false; paintStroke(ig, st0); } cur[i] = null;
+   const c = palm(h), rad = size*.9, out = [];
+   let hit = false;
    for (const st of strokes){
     let seg = [];
-    for (const q of st.pts){ if (dist(q,c) > rad) seg.push(q); else { if (seg.length > 1) out.push({c:st.c, pts:seg}); seg = []; } }
-    if (seg.length > 1) out.push({c:st.c, pts:seg});
+    for (const q of st.pts){ if (dist(q,c) > rad) seg.push(q); else { hit = true; if (seg.length > 1) out.push({...st, pts:seg}); seg = []; } }
+    if (seg.length > 1) out.push({...st, pts:seg});
    }
-   strokes = out; cursors.push({x:c.x, y:c.y, r:rad, mode:'erase'});
+   if (hit){ strokes = out; inkDirty = true; }
+   cursors.push({x:c.x, y:c.y, r:rad, mode:'erase'});
    return;
   }
-  const tip = h[8], prev = cur[i] && cur[i].last;
-  const pt = prev ? {x:prev.x + (tip.x-prev.x)*.55, y:prev.y + (tip.y-prev.y)*.55} : {x:tip.x, y:tip.y};
-  if (idx && !midF && !ring){                        // só o indicador: desenha
-   if (!cur[i] || !cur[i].st){ const st = {c:S.color, pts:[]}; strokes.push(st); cur[i] = {st}; }
+  const pt = mid(h[4],h[8]);
+  if (h.pinch){
+   if (!st0){ const st = {c:S.color, b:S.brush||'medio', hue:S.rainbow ? (hueNext = (hueNext+47)%360) : null, pts:[], live:true}; strokes.push(st); cur[i] = {st}; }
    const st = cur[i].st, l = st.pts[st.pts.length-1];
-   if (!l || dist(l,pt) > 2) st.pts.push(pt);
-   cur[i].last = pt; cursors.push({x:pt.x, y:pt.y, r:W*.018, mode:'draw'});
-  } else {                                           // dois dedos ou outro gesto: só mira
-   cur[i] = {last:pt}; if (idx) cursors.push({x:pt.x, y:pt.y, r:W*.025, mode:'hover'});
+   if (!l || dist(l,pt) > 3) st.pts.push({x:pt.x, y:pt.y});
+   cursors.push({x:pt.x, y:pt.y, r:W*.016*(BRUSH[S.brush]||1), mode:'draw'});
+  } else {
+   if (st0){ st0.live = false; paintStroke(ig, st0); } cur[i] = null;
+   cursors.push({x:pt.x, y:pt.y, r:W*.022*(BRUSH[S.brush]||1), mode:'hover'});
   }
  });
- g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = g.lineJoin = 'round';
- for (const [w,a,white] of [[W*.045,.18,0],[W*.022,.55,0],[W*.008,.95,1]]){
-  for (const st of strokes){
-   if (st.pts.length < 2) continue;
-   g.strokeStyle = white ? 'rgba(255,255,255,.9)' : rgba(COLORS[st.c].mid, a); g.lineWidth = w;
-   g.beginPath(); st.pts.forEach((q,k) => k ? g.lineTo(q.x,q.y) : g.moveTo(q.x,q.y)); g.stroke();
-  }
- }
- g.restore();
+ if (inkDirty || ink.width !== cv.width || ink.height !== cv.height) rebuildInk();
+ g.drawImage(ink, 0, 0);
+ for (const c of cur) if (c && c.st) paintStroke(g, c.st);
  for (const c of cursors){
   g.beginPath(); g.arc(c.x,c.y,c.r,0,7); g.lineWidth = 3;
-  if (c.mode==='draw'){ g.fillStyle = rgba(col.mid,.9); g.fill(); }
-  else { g.strokeStyle = c.mode==='erase' ? 'rgba(255,255,255,.6)' : rgba(col.mid,.9); g.setLineDash(c.mode==='erase' ? [10,8] : []); g.stroke(); g.setLineDash([]); }
+  if (c.mode==='draw'){ g.fillStyle = S.rainbow ? `hsl(${hueNext},100%,65%)` : rgba(col.mid,.95); g.fill(); }
+  else { g.strokeStyle = c.mode==='erase' ? 'rgba(255,255,255,.7)' : rgba(col.mid,.9); g.setLineDash(c.mode==='erase' ? [10,8] : []); g.stroke(); g.setLineDash([]); }
  }
 }
+function undoStroke(){ const st = strokes.pop(); cur = cur.map(c => c && c.st === st ? null : c); inkDirty = true; }
 
 // ---------- gestos ----------
 const G = {ext:0, dir:0, rev:[], aura:0, thumb:0, fired:false, heartT:0, parts:[], cx:0, cy:0};
@@ -484,14 +519,14 @@ function heartPath(x,y,s){
  g.bezierCurveTo(x+s*.45,y-s*.95,x+s*.9,y-s*.25,x,y+s*.35); g.closePath();
 }
 function thumbsUp(h){
- const s = dist(h[0],h[9]);
+ const s = handSize(h);
  return h[4].y < h[3].y && h[3].y < h[2].y && h[4].y < h[5].y - s*.35 && !up(h,8,6) && !up(h,12,10) && !up(h,16,14) && !up(h,20,18);
 }
 function gestos(hands, dt, now){
  const t = now/1000, W = Math.min(cv.width,cv.height);
  // six seven: mãos alternando pra cima e pra baixo
  // tamanho estável mesmo com a palma virada pra cima (largura da palma muda pouco)
- const hs = h => Math.max(dist(h[0],h[9]), dist(h[5],h[17])*1.4);
+ const hs = handSize;
  if (hands.length===2){
   const [l,r] = hands, sz = (hs(l)+hs(r))/2, d = (palm(l).y - palm(r).y)/sz;
   if (now - (G.lastBoth||0) > 500){ G.dir = 0; G.ext = d; G.d = d; }      // voltou depois de sumir: recomeça sem falso positivo
@@ -564,6 +599,7 @@ function resetObjs(){
  hold[0] = hold[1] = null; nextKind = 6;
 }
 resetObjs();
+$('undo').onclick = () => { if (strokes.length){ undoStroke(); toast('Desfeito'); } };
 $('add').onclick = () => {
  objs.push({k:KINDS[nextKind++ % KINDS.length], x:.35+Math.random()*.3, y:.35+Math.random()*.2, vx:0, vy:0, s:0});
  if (objs.length > 25) objs.shift();
@@ -617,6 +653,145 @@ function objetos(slots, dt){
  }
 }
 
+// parte do quadro que realmente aparece na tela (a câmera é cortada pra preencher)
+function view(){
+ const W = cv.width, H = cv.height, rw = innerWidth, rh = innerHeight, k = Math.max(rw/W, rh/H);
+ const w = Math.min(W, rw/k), h = Math.min(H, rh/k);
+ return {x0:(W-w)/2, y0:(H-h)/2, w, h};
+}
+// ---------- som ----------
+let AC = null;
+function beep(f, d, type, vol){
+ if (!AC) return;
+ const o = AC.createOscillator(), gn = AC.createGain(), t = AC.currentTime;
+ o.type = type || 'square'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f*.6, t+d);
+ gn.gain.setValueAtTime(vol || .12, t); gn.gain.exponentialRampToValueAtTime(.001, t+d);
+ o.connect(gn); gn.connect(AC.destination); o.start(t); o.stop(t+d);
+}
+
+// ---------- jogo: pong pra dois ----------
+const P_COL = [[60,170,255],[255,120,40]], WIN = 5;
+const GM = {};
+function resetGame(){
+ Object.assign(GM, {state:'wait', score:[0,0], ready:0, t:0, ball:null, pad:[.5,.5], seen:[0,0], parts:[], trail:[], winner:-1, flash:0, shake:0});
+}
+resetGame();
+function serve(dir){
+ const a = (Math.random()*.6 - .3);
+ GM.ball = {x:.5, y:.5, vx:Math.cos(a)*dir, vy:Math.sin(a), sp:.42};
+ GM.trail = [];
+}
+function burst(x, y, c, n){ for (let i=0; i<n; i++){ const a = Math.random()*7, v = .2 + Math.random()*.5; GM.parts.push({x, y, vx:Math.cos(a)*v, vy:Math.sin(a)*v, life:.5 + Math.random()*.4, c}); } }
+function jogo(hands, dt, now){
+ const V = view(), W = V.w, H = V.h, M = Math.min(W,H);
+ const lp = h => { const q = palm(h); return {x:q.x-V.x0, y:q.y-V.y0}; };
+ g.save(); g.translate(V.x0, V.y0);
+ // cada lado da tela usa a mão que está nele
+ for (let p=0; p<2; p++){
+  const side = hands.filter(h => p===0 ? lp(h).x < W/2 : lp(h).x >= W/2);
+  if (side.length){
+   const h = p===0 ? side.reduce((a,b) => lp(a).x < lp(b).x ? a : b) : side.reduce((a,b) => lp(a).x > lp(b).x ? a : b);
+   const y = lp(h).y/H;
+   GM.pad[p] += (Math.max(.12, Math.min(.88, y)) - GM.pad[p])*.6; GM.seen[p] = now;
+  }
+ }
+ const on = [0,1].map(p => now - GM.seen[p] < 700);
+ // fundo escurecido + linha do meio
+ g.fillStyle = 'rgba(5,8,20,.45)'; g.fillRect(0,0,W,H);
+ g.save(); g.setLineDash([M*.02, M*.025]); g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = M*.006;
+ g.beginPath(); g.moveTo(W/2,0); g.lineTo(W/2,H); g.stroke(); g.restore();
+ const sx = (Math.random()-.5)*GM.shake, sy = (Math.random()-.5)*GM.shake; GM.shake *= Math.pow(.02, dt);
+ g.save(); g.translate(sx, sy);
+ // placar
+ g.textAlign = 'center'; g.textBaseline = 'top'; g.font = `800 ${(M*.13)|0}px Sora, sans-serif`;
+ for (let p=0; p<2; p++){ g.fillStyle = rgba(P_COL[p], .95); g.fillText(GM.score[p], W*(p ? .75 : .25), Math.max(H*.14, 110*H/innerHeight)); }
+ // raquetes
+ const ph = H*.2, pw = Math.max(10, W*.018), px = [W*.05, W*.95 - pw];
+ for (let p=0; p<2; p++){
+  const y = GM.pad[p]*H - ph/2, c = P_COL[p];
+  g.globalAlpha = on[p] ? 1 : .35;
+  g.fillStyle = rgba(c, .25); g.fillRect(px[p]-pw*.8, y-pw*.8, pw*2.6, ph+pw*1.6);
+  g.fillStyle = rgba(c, 1); g.fillRect(px[p], y, pw, ph);
+  g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(px[p]+pw*.3, y+pw*.3, pw*.4, ph-pw*.6);
+  g.globalAlpha = 1;
+ }
+ const big = (t, y, size, c) => { g.font = `800 ${(M*size)|0}px Sora, sans-serif`; g.textBaseline = 'middle'; g.lineWidth = M*.012; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeText(t, W/2, y); g.fillStyle = c || '#fff'; g.fillText(t, W/2, y); };
+ // estados
+ if (GM.state === 'wait'){
+  GM.ready = on[0] && on[1] ? GM.ready + dt : 0;
+  big(on[0] && on[1] ? 'Preparar…' : 'Uma mão de cada lado', H*.5, .065);
+  g.font = `600 ${(M*.035)|0}px Sora, sans-serif`; g.fillStyle = 'rgba(255,255,255,.85)';
+  g.fillText(`${on[0] ? '✔' : '…'} Jogador 1        Jogador 2 ${on[1] ? '✔' : '…'}`, W/2, H*.6);
+  if (GM.ready > 1){ GM.state = 'count'; GM.t = 3; }
+ } else if (GM.state === 'count'){
+  const n = Math.ceil(GM.t); GM.t -= dt;
+  if (Math.ceil(GM.t) !== n && GM.t > 0) beep(440, .12);
+  big(String(Math.max(1,n)), H*.5, .22);
+  if (GM.t <= 0){ GM.state = 'play'; beep(880, .2); serve(Math.random() < .5 ? -1 : 1); }
+ } else if (GM.state === 'point'){
+  GM.t -= dt;
+  if (GM.t <= 0){ GM.state = 'play'; serve(GM.next); }
+ } else if (GM.state === 'over'){
+  GM.t -= dt;
+  big(`Jogador ${GM.winner+1} venceu!`, H*.45, .075, rgba(P_COL[GM.winner],1));
+  g.font = `600 ${(M*.035)|0}px Sora, sans-serif`; g.fillStyle = '#fff'; g.fillText('Nova partida já já…', W/2, H*.56);
+  if (Math.random() < dt*8) burst(Math.random(), Math.random()*.5, P_COL[GM.winner], 6);
+  if (GM.t <= 0){ const keep = GM.seen; resetGame(); GM.seen = keep; }
+ }
+ // bola
+ const b = GM.ball;
+ if (GM.state === 'play' && b){
+  const steps = 4;
+  for (let k=0; k<steps; k++){
+   const st = dt/steps, sp = b.sp;
+   b.x += b.vx*sp*st*(H/W)*1.6; b.y += b.vy*sp*st*1.6;
+   const r = M*.022;
+   if (b.y*H < r){ b.y = r/H; b.vy = Math.abs(b.vy); beep(300, .05, 'sine', .08); }
+   if (b.y*H > H-r){ b.y = 1-r/H; b.vy = -Math.abs(b.vy); beep(300, .05, 'sine', .08); }
+   for (let p=0; p<2; p++){
+    const dir = p===0 ? -1 : 1, edge = p===0 ? px[0]+pw : px[1];
+    const top = GM.pad[p]*H - ph/2;
+    if (Math.sign(b.vx) === dir && (p===0 ? b.x*W - r <= edge && b.x*W > px[0] - r : b.x*W + r >= edge && b.x*W < px[1] + pw + r) && b.y*H > top - r && b.y*H < top + ph + r){
+     const off = ((b.y*H) - (top + ph/2)) / (ph/2);
+     const ang = off*1.0, vx = -dir*Math.cos(ang), vy = Math.sin(ang);
+     b.vx = vx; b.vy = vy; b.sp = Math.min(1.3, b.sp*1.07);
+     b.x = (p===0 ? edge + r : edge - r)/W;
+     beep(p ? 520 : 660, .08); burst(b.x, b.y, P_COL[p], 14); GM.shake = M*.012;
+    }
+   }
+   if (b.x < -.03 || b.x > 1.03){
+    const p = b.x < 0 ? 1 : 0;
+    GM.score[p]++; GM.flash = 1; GM.shake = M*.03; beep(150, .35, 'sawtooth', .1);
+    burst(b.x < 0 ? 0 : 1, b.y, P_COL[p], 30);
+    if (GM.score[p] >= WIN){ GM.state = 'over'; GM.winner = p; GM.t = 5; GM.ball = null; beep(660,.15); setTimeout(() => beep(880,.3), 160); }
+    else { GM.state = 'point'; GM.t = 1.1; GM.next = p===0 ? 1 : -1; GM.ball = null; }
+    break;
+   }
+  }
+  if (GM.ball){
+   GM.trail.push({x:b.x, y:b.y}); if (GM.trail.length > 14) GM.trail.shift();
+   const r = M*.022;
+   g.save(); g.globalCompositeOperation = 'lighter';
+   GM.trail.forEach((q,i) => { g.fillStyle = `rgba(255,255,255,${i/GM.trail.length*.35})`; g.beginPath(); g.arc(q.x*W, q.y*H, r*(.4 + i/GM.trail.length*.6), 0, 7); g.fill(); });
+   const gr = g.createRadialGradient(b.x*W, b.y*H, 0, b.x*W, b.y*H, r*3);
+   gr.addColorStop(0, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+   g.fillStyle = gr; g.beginPath(); g.arc(b.x*W, b.y*H, r*3, 0, 7); g.fill();
+   g.restore();
+   g.fillStyle = '#fff'; g.beginPath(); g.arc(b.x*W, b.y*H, r, 0, 7); g.fill();
+  }
+ }
+ // partículas
+ GM.parts = GM.parts.filter(q => {
+  q.life -= dt; if (q.life <= 0) return false;
+  q.x += q.vx*dt*(H/W); q.y += q.vy*dt; q.vx *= .96; q.vy *= .96;
+  g.fillStyle = rgba(q.c, Math.min(1, q.life*2)); g.fillRect(q.x*W - M*.006, q.y*H - M*.006, M*.012, M*.012);
+  return true;
+ });
+ g.restore();
+ if (GM.flash > 0){ g.fillStyle = `rgba(255,255,255,${GM.flash*.35})`; g.fillRect(0,0,W,H); GM.flash = Math.max(0, GM.flash - dt*3); }
+ g.restore();
+}
+
 function drawHands(hands){
  const c = COLORS[S.color];
  for (const h of hands){
@@ -629,12 +804,12 @@ function drawHands(hands){
 
 let lastT = performance.now();
 function draw(landmarks, now){
- if (video.videoWidth){ const [w,h] = fit(); if (w !== cv.width || h !== cv.height){ sizeCanvases(); strokes = []; boxes = []; } }
+ if (video.videoWidth){ const [w,h] = fit(); if (w !== cv.width || h !== cv.height){ sizeCanvases(); strokes = []; cur = []; boxes = []; inkDirty = true; } }
  const W = cv.width, H = cv.height, dt = Math.min(.1, (now-lastT)/1000); lastT = now;
  const mir = mirror;
  g.setTransform(mir?-1:1,0,0,1,mir?W:0,0); g.drawImage(video,0,0,W,H); g.setTransform(1,0,0,1,0,0);
  if (S.mode==='portal' || S.mode==='caixas' || S.mode==='gestos') cg.drawImage(cv,0,0);
- const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H}))).sort((a,b) => a[0].x-b[0].x);
+ const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H, z:(p.z||0)*W}))).sort((a,b) => a[0].x-b[0].x);
  const slots = toSlots(hands, now);
  if (hands.length) lastSeen = now;
  const found = now-lastSeen < 1000;
@@ -644,6 +819,7 @@ function draw(landmarks, now){
  else if (S.mode==='caixas') caixas(hands);
  else if (S.mode==='desenhar') desenhar(slots);
  else if (S.mode==='objetos') objetos(slots, dt);
+ else if (S.mode==='jogo') jogo(hands, dt, now);
  else gestos(hands, dt, now);
  if (S.lines) drawHands(hands);
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
@@ -695,7 +871,7 @@ async function startCam(){
  curCam = st.deviceId || null;
  mirror = st.facingMode ? st.facingMode !== 'environment' : S.facing !== 'environment';
  sizeCanvases();
- boxes = []; drags = []; orbs.length = 0; strokes = []; cur = [];
+ boxes = []; drags = []; orbs.length = 0; strokes = []; cur = []; inkDirty = true;
  listCams(); checkBlank();
 }
 
@@ -713,23 +889,38 @@ try {
  const {HandLandmarker, FilesetResolver, ImageSegmenter} = await import(base + '/vision_bundle.mjs');
  const files = await FilesetResolver.forVisionTasks(base + '/wasm');
  MP = {ImageSegmenter, files}; if (S.mode==='gestos') loadSeg();
- const opt = delegate => ({baseOptions:{delegate, modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}, runningMode:'VIDEO', numHands:2});
+ const opt = delegate => ({baseOptions:{delegate, modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}, runningMode:'VIDEO', numHands:2, minHandDetectionConfidence:.4, minHandPresenceConfidence:.4, minTrackingConfidence:.4});
  tracker = await HandLandmarker.createFromOptions(files, opt('GPU')).catch(() => HandLandmarker.createFromOptions(files, opt('CPU')));
  $('go').disabled = false; $('go').textContent = 'Abrir câmera'; $('load').textContent = '';
 } catch(e){
  $('load').textContent = 'Não carregou o detector. Confira a internet e recarregue.'; console.error(e);
 }
 // as mãos mostradas deslizam até a última detecção: movimento liso mesmo com o detector mais lento
-function follow(shown, targets){
- const used = new Set();
- return targets.map(t => {
-  let best = -1, bd = .25;
-  shown.forEach((s,i) => { if (used.has(i)) return; const d = Math.hypot(s[0].x-t[0].x, s[0].y-t[0].y); if (d < bd){ bd = d; best = i; } });
-  if (best < 0) return t.map(p => ({x:p.x, y:p.y}));
-  used.add(best);
-  const k = Math.min(1, .5 + bd*8);
-  return shown[best].map((p,i) => ({x:p.x + (t[i].x-p.x)*k, y:p.y + (t[i].y-p.y)*k}));
- });
+function euro(minCut, beta){
+ let x = null, dx = 0, tp = 0;
+ const al = (c, dt) => 1/(1 + 1/(2*Math.PI*c*dt));
+ return (v, t) => {
+  if (x === null){ x = v; tp = t; return v; }
+  const dt = Math.max(.001, (t-tp)/1000); tp = t;
+  dx += (( (v-x)/dt ) - dx)*al(1, dt);
+  x += (v-x)*al(minCut + beta*Math.abs(dx), dt);
+  return x;
+ };
+}
+let tracks = [];
+function follow(targets, now, fresh){
+ if (fresh){
+  const used = new Set();
+  for (const t of targets){
+   let best = null, bd = .3;
+   for (const k of tracks){ if (used.has(k)) continue; const d = Math.hypot(k.raw[0].x-t[0].x, k.raw[0].y-t[0].y); if (d < bd){ bd = d; best = k; } }
+   if (!best){ best = {f:t.map(() => [euro(1.7,6), euro(1.7,6), euro(1.7,6)])}; tracks.push(best); }
+   used.add(best); best.raw = t; best.seen = now;
+   best.pts = t.map((p,i) => ({x:best.f[i][0](p.x,now), y:best.f[i][1](p.y,now), z:best.f[i][2](p.z||0,now)}));
+  }
+  tracks = tracks.filter(k => used.has(k) || now-k.seen < 150);
+ }
+ return tracks.map(k => k.pts);
 }
 let wake = null;
 async function keepAwake(){ try { wake = await navigator.wakeLock?.request('screen'); } catch(e){} }
@@ -741,26 +932,27 @@ document.addEventListener('visibilitychange', async () => {
 });
 $('go').onclick = async () => {
  $('go').disabled = true; $('load').textContent = 'Permita o uso da câmera…';
+ try { AC = new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch(e){}
  try { await startCam(); } catch(e){ $('go').disabled = false; $('load').textContent = 'Sem acesso à câmera. Libere nas permissões do navegador.'; return; }
  $('start').remove(); keepAwake(); toast(HINTS[S.mode].replace(/<[^>]+>/g,''));
- let last = -1, targets = [], shown = [], nframe = 0, every = 1, avg = 16;
+ let last = -1, targets = [], fresh = false, nframe = 0, every = 1, avg = 16;
  const det = document.createElement('canvas'), dg = det.getContext('2d');
  (function loop(){
   const now = performance.now();
   if (video.readyState >= 2 && video.currentTime !== last){
    last = video.currentTime;
    if (++nframe % every === 0){
-    const w = 384, h = Math.round(384*video.videoHeight/video.videoWidth);
+    const w = Math.min(640, video.videoWidth), h = Math.round(w*video.videoHeight/video.videoWidth);
     if (det.width !== w || det.height !== h){ det.width = w; det.height = h; }
     dg.drawImage(video, 0, 0, w, h);
     const t0 = performance.now();
     try { targets = tracker.detectForVideo(det, now).landmarks; } catch(e){ targets = []; }
+    fresh = true;
     avg = avg*.85 + (performance.now()-t0)*.15;
-    every = avg > 45 ? 3 : avg > 24 ? 2 : 1;
+    every = avg > 40 ? 2 : 1;
    }
   }
-  shown = follow(shown, targets);
-  draw(shown, now);
+  draw(follow(targets, now, fresh), now); fresh = false;
   requestAnimationFrame(loop);
  })();
 };
