@@ -30,7 +30,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 
 #bottom{position:fixed;left:0;right:0;bottom:0;padding:0 0 calc(18px + env(safe-area-inset-bottom));z-index:5;background:linear-gradient(transparent,rgba(0,0,0,.55) 40%)}
 #modes{display:flex;justify-content:center;gap:6px;padding:18px 12px 14px}
-#modes button{padding:8px 14px;border-radius:20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--dim);transition:.2s}
+#modes button{padding:8px 12px;border-radius:20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--dim);transition:.2s}
 #modes button.on{color:#000;background:#fff}
 #row{display:flex;align-items:center;justify-content:space-around;padding:0 24px}
 #shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
@@ -81,6 +81,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
   <button data-m="esfera" class="on">Esfera</button>
   <button data-m="portal">Portal</button>
   <button data-m="caixas">Caixas</button>
+  <button data-m="desenhar">Desenhar</button>
  </div>
  <div id="row">
   <button class="ico glass" id="clear" aria-label="Limpar"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
@@ -144,6 +145,7 @@ const S = {mode:'esfera', color:0, inside:'termico', lines:false, glow:true, fac
 try { Object.assign(S, JSON.parse(localStorage.getItem('maos') || '{}')); } catch(e){}
 const save = () => { try { localStorage.setItem('maos', JSON.stringify(S)); } catch(e){} };
 
+let strokes = [], cur = [];
 let frameOn = false, lastTwo = 0, boxes = [], drags = [], recorder = null, recStart = 0, lastSeen = 0;
 const pinched = [], orbs = [];
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
@@ -154,7 +156,8 @@ const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
 const HINTS = {
  esfera:'<b>Abra a mão</b> de frente pra câmera e segure pra carregar a esfera',
  portal:'<b>Pinça com as duas mãos</b> (polegar + indicador), junte e afaste',
- caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado'
+ caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado',
+ desenhar:'<b>Aponte o indicador</b> pra desenhar. Dois dedos = mover sem riscar. Mão aberta = apagar'
 };
 function setHint(found){
  $('hint').classList.toggle('ok', found);
@@ -164,7 +167,8 @@ function setMode(m){
  S.mode = m; frameOn = false; drags = []; save();
  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m===m));
  setHint(performance.now()-lastSeen < 1000);
- toast(m==='esfera' ? 'Esfera de energia' : m==='portal' ? 'Portal térmico' : 'Caixas de pinça');
+ toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar'}[m]);
+ cur = [];
 }
 let toastT;
 function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 1600); }
@@ -182,7 +186,7 @@ $('tLines').onclick = () => { S.lines = !S.lines; save(); syncSheet(); };
 $('tGlow').onclick = () => { S.glow = !S.glow; save(); syncSheet(); };
 const sheet = open => { $('sheet').classList.toggle('open', open); $('scrim').classList.toggle('on', open); };
 $('opts').onclick = () => sheet(true); $('closeSheet').onclick = $('scrim').onclick = () => sheet(false);
-$('clear').onclick = () => { boxes = []; drags = []; frameOn = false; orbs.length = 0; toast('Limpo'); };
+$('clear').onclick = () => { boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; toast('Limpo'); };
 $('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
 cv.onclick = () => document.body.classList.remove('ui-hidden');
 $('flip').onclick = async () => { S.facing = S.facing==='user' ? 'environment' : 'user'; save(); try { await startCam(); } catch(e){ toast('Não deu pra trocar a câmera'); } };
@@ -326,6 +330,53 @@ function caixas(hands){
  });
 }
 
+const up = (h,tip,pip) => dist(h[tip],h[0]) > dist(h[pip],h[0])*1.12;
+function desenhar(hands){
+ const col = COLORS[S.color], W = Math.min(cv.width,cv.height);
+ const cursors = [];
+ hands.forEach((h,i) => {
+  const size = dist(h[0],h[9]);
+  const idx = up(h,8,6), midF = up(h,12,10), ring = up(h,16,14);
+  if (isOpen(h) && up(h,4,2)){                      // mão aberta: borracha
+   cur[i] = null;
+   const c = {x:(h[0].x+h[9].x)/2, y:(h[0].y+h[9].y)/2}, rad = size*1.1;
+   const out = [];
+   for (const st of strokes){
+    let seg = [];
+    for (const q of st.pts){ if (dist(q,c) > rad) seg.push(q); else { if (seg.length > 1) out.push({c:st.c, pts:seg}); seg = []; } }
+    if (seg.length > 1) out.push({c:st.c, pts:seg});
+   }
+   strokes = out; cursors.push({x:c.x, y:c.y, r:rad, mode:'erase'});
+   return;
+  }
+  const tip = h[8], prev = cur[i] && cur[i].last;
+  const pt = prev ? {x:prev.x + (tip.x-prev.x)*.55, y:prev.y + (tip.y-prev.y)*.55} : {x:tip.x, y:tip.y};
+  if (idx && !midF && !ring){                        // só o indicador: desenha
+   if (!cur[i] || !cur[i].st){ const st = {c:S.color, pts:[]}; strokes.push(st); cur[i] = {st}; }
+   const st = cur[i].st, l = st.pts[st.pts.length-1];
+   if (!l || dist(l,pt) > 2) st.pts.push(pt);
+   cur[i].last = pt; cursors.push({x:pt.x, y:pt.y, r:W*.018, mode:'draw'});
+  } else {                                           // dois dedos ou outro gesto: só mira
+   cur[i] = {last:pt}; if (idx) cursors.push({x:pt.x, y:pt.y, r:W*.025, mode:'hover'});
+  }
+ });
+ cur.length = hands.length;
+ g.save(); g.globalCompositeOperation = 'lighter'; g.lineCap = g.lineJoin = 'round';
+ for (const [w,a,white] of [[W*.045,.18,0],[W*.022,.55,0],[W*.008,.95,1]]){
+  for (const st of strokes){
+   if (st.pts.length < 2) continue;
+   g.strokeStyle = white ? 'rgba(255,255,255,.9)' : rgba(COLORS[st.c].mid, a); g.lineWidth = w;
+   g.beginPath(); st.pts.forEach((q,k) => k ? g.lineTo(q.x,q.y) : g.moveTo(q.x,q.y)); g.stroke();
+  }
+ }
+ g.restore();
+ for (const c of cursors){
+  g.beginPath(); g.arc(c.x,c.y,c.r,0,7); g.lineWidth = 3;
+  if (c.mode==='draw'){ g.fillStyle = rgba(col.mid,.9); g.fill(); }
+  else { g.strokeStyle = c.mode==='erase' ? 'rgba(255,255,255,.6)' : rgba(col.mid,.9); g.setLineDash(c.mode==='erase' ? [10,8] : []); g.stroke(); g.setLineDash([]); }
+ }
+}
+
 function drawHands(hands){
  const c = COLORS[S.color];
  for (const h of hands){
@@ -350,7 +401,8 @@ function draw(landmarks, now){
  if (found !== $('hint').classList.contains('ok')) setHint(found);
  if (S.mode==='esfera') esfera(hands, dt, now/1000);
  else if (S.mode==='portal') portal(hands, now);
- else caixas(hands);
+ else if (S.mode==='caixas') caixas(hands);
+ else desenhar(hands);
  if (S.lines) drawHands(hands);
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
 }
@@ -361,7 +413,7 @@ async function startCam(){
  await video.play();
  if (!video.videoWidth) await new Promise(ok => video.onloadedmetadata = ok);
  cv.width = cam.width = video.videoWidth; cv.height = cam.height = video.videoHeight;
- boxes = []; drags = []; orbs.length = 0;
+ boxes = []; drags = []; orbs.length = 0; strokes = []; cur = [];
 }
 
 let tracker;
