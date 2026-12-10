@@ -36,6 +36,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 #shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
 #shutter i{width:60px;height:60px;border-radius:50%;background:#e5243b;transition:.2s}
 #shutter.on i{width:28px;height:28px;border-radius:7px}
+.ico[hidden]{display:none}
 .ui-hidden #top,.ui-hidden #bottom{opacity:0;pointer-events:none}
 #top,#bottom{transition:opacity .25s}
 
@@ -83,9 +84,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
   <button data-m="caixas">Caixas</button>
   <button data-m="desenhar">Desenhar</button>
   <button data-m="gestos">Gestos</button>
+  <button data-m="objetos">Objetos</button>
  </div>
  <div id="row">
   <button class="ico glass" id="clear" aria-label="Limpar"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+  <button class="ico glass" id="add" aria-label="Adicionar objeto" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
   <button id="shutter" aria-label="Gravar"><i></i></button>
   <button class="ico glass" id="hide" aria-label="Esconder botões"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20 20 4"/></svg></button>
  </div>
@@ -179,6 +182,7 @@ const HINTS = {
  portal:'<b>Pinça com as duas mãos</b> (polegar + indicador), junte e afaste',
  caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado',
  desenhar:'<b>Aponte o indicador</b> pra desenhar. Dois dedos = mover sem riscar. Mão aberta = apagar',
+ objetos:'<b>Faça pinça em cima</b> de um objeto pra pegar, arraste e solte onde quiser. Botão + adiciona mais',
  gestos:'<b>Six seven:</b> as duas mãos subindo e descendo alternado. Tente também joinha e coração com as mãos'
 };
 function setHint(found){
@@ -189,7 +193,8 @@ function setMode(m){
  S.mode = m; frameOn = false; drags = []; save();
  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m===m));
  setHint(performance.now()-lastSeen < 1000);
- toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos'}[m]);
+ toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos', objetos:'Objetos'}[m]);
+ $('add').hidden = m!=='objetos';
  if (m==='gestos') loadSeg();
  cur = [];
 }
@@ -209,7 +214,7 @@ $('tLines').onclick = () => { S.lines = !S.lines; save(); syncSheet(); };
 $('tGlow').onclick = () => { S.glow = !S.glow; save(); syncSheet(); };
 const sheet = open => { $('sheet').classList.toggle('open', open); $('scrim').classList.toggle('on', open); };
 $('opts').onclick = () => sheet(true); $('closeSheet').onclick = $('scrim').onclick = () => sheet(false);
-$('clear').onclick = () => { boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; toast('Limpo'); };
+$('clear').onclick = () => { if (S.mode==='objetos'){ resetObjs(); toast('Objetos de volta ao início'); return; } boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; toast('Limpo'); };
 $('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
 cv.onclick = () => document.body.classList.remove('ui-hidden');
 $('flip').onclick = async () => {
@@ -477,23 +482,32 @@ function thumbsUp(h){
 function gestos(hands, dt, now){
  const t = now/1000, W = Math.min(cv.width,cv.height);
  // six seven: mãos alternando pra cima e pra baixo
- let six = false, L, R, sz = 0;
+ // tamanho estável mesmo com a palma virada pra cima (largura da palma muda pouco)
+ const hs = h => Math.max(dist(h[0],h[9]), dist(h[5],h[17])*1.4);
  if (hands.length===2){
-  [L,R] = hands; sz = (dist(L[0],L[9]) + dist(R[0],R[9]))/2;
-  const d = (palm(L).y - palm(R).y)/sz, thr = .35;
-  if (G.dir >= 0){ if (d > G.ext) G.ext = d; else if (d < G.ext-thr){ G.dir = -1; G.ext = d; G.rev.push(now); } }
-  if (G.dir < 0){ if (d < G.ext) G.ext = d; else if (d > G.ext+thr){ G.dir = 1; G.ext = d; G.rev.push(now); } }
+  const [l,r] = hands, sz = (hs(l)+hs(r))/2, d = (palm(l).y - palm(r).y)/sz;
+  if (now - (G.lastBoth||0) > 500){ G.dir = 0; G.ext = d; G.d = d; }      // voltou depois de sumir: recomeça sem falso positivo
+  G.d += (d - G.d)*.5;                                                     // suaviza o tremido do detector
+  const thr = .45, v = G.d;
+  if (G.dir >= 0){ if (v > G.ext) G.ext = v; else if (v < G.ext-thr){ G.dir = -1; G.ext = v; G.rev.push(now); } }
+  else { if (v < G.ext) G.ext = v; else if (v > G.ext+thr){ G.dir = 1; G.ext = v; G.rev.push(now); } }
+  G.lastBoth = now; G.L = l; G.R = r; G.sz = sz;
  }
- G.rev = G.rev.filter(x => now-x < 1300);
- six = hands.length===2 && G.rev.length >= 2;
+ G.rev = G.rev.filter(x => now-x < 1600);
+ const recent = now - (G.lastBoth||0) < 450;                              // tolera o detector perder uma mão por instantes
+ const L = recent ? G.L : null, R = recent ? G.R : null, sz = G.sz || 1;
+ const six = recent && G.rev.length >= 2;
  G.aura = Math.max(0, Math.min(1, G.aura + (six ? dt*3.5 : -dt*1.6)));
  if (G.aura > 0){
-  if (seg && now-lastSeg > 30) segment(now);
+  if (seg && now-lastSeg > 70) segment(now);
   drawAura(hands, t);
   if (L){
    const s = sz*1.25*(.6 + .4*G.aura);
-   bigText('6', palm(L).x, Math.min(L[8].y,L[12].y) - s*.6, s*(1 + Math.sin(t*12)*.06), G.aura, -.12);
-   bigText('7', palm(R).x, Math.min(R[8].y,R[12].y) - s*.6, s*(1 + Math.cos(t*12)*.06), G.aura, .12);
+   const t6 = {x:palm(L).x, y:Math.max(s*.6, Math.min(L[8].y,L[12].y) - s*.6)}, t7 = {x:palm(R).x, y:Math.max(s*.6, Math.min(R[8].y,R[12].y) - s*.6)};
+   if (!G.p6 || G.aura < .05){ G.p6 = t6; G.p7 = t7; }
+   G.p6 = {x:G.p6.x+(t6.x-G.p6.x)*.45, y:G.p6.y+(t6.y-G.p6.y)*.45}; G.p7 = {x:G.p7.x+(t7.x-G.p7.x)*.45, y:G.p7.y+(t7.y-G.p7.y)*.45};
+   bigText('6', G.p6.x, G.p6.y, s*(1 + Math.sin(t*12)*.06), G.aura, -.12);
+   bigText('7', G.p7.x, G.p7.y, s*(1 + Math.cos(t*12)*.06), G.aura, .12);
   }
  } else maskOk = false;
  // joinha: chuva de confete
@@ -505,7 +519,7 @@ function gestos(hands, dt, now){
   bigText('BOA!', th[4].x, th[4].y - s*1.1, s*1.1, Math.min(1, (G.thumb-.35)*5), -.08);
  } else if (!th) G.fired = false;
  // coração com as mãos
- if (L){
+ if (L && hands.length===2 && !six){
   const ok = dist(L[8],R[8]) < sz*.6 && dist(L[4],R[4]) < sz*.7 && (L[8].y+R[8].y)/2 < (L[4].y+R[4].y)/2 - sz*.35;
   if (ok){
    const cx = (L[8].x+R[8].x+L[4].x+R[4].x)/4, cy = (L[8].y+R[8].y+L[4].y+R[4].y)/4;
@@ -531,6 +545,68 @@ function gestos(hands, dt, now){
   return true;
  });
  g.restore();
+}
+
+// ---------- objetos ----------
+const KINDS = ['⚽','🍕','🎁','⭐','💎','🐱','🔥','🍔','🎮','👑','🚀','🍩'];
+let objs = [], nextKind = 6;
+const hold = [null,null];
+function resetObjs(){
+ objs = KINDS.slice(0,6).map((k,i) => ({k, x:.22 + (i%3)*.28, y:.3 + ((i/3)|0)*.22, vx:0, vy:0, s:1}));
+ hold[0] = hold[1] = null; nextKind = 6;
+}
+resetObjs();
+$('add').onclick = () => {
+ objs.push({k:KINDS[nextKind++ % KINDS.length], x:.35+Math.random()*.3, y:.35+Math.random()*.2, vx:0, vy:0, s:0});
+ if (objs.length > 25) objs.shift();
+};
+function objetos(slots, dt){
+ const W = cv.width, H = cv.height, R = Math.min(W,H)*.09, col = COLORS[S.color];
+ const cursors = [];
+ slots.forEach((h,i) => {
+  if (!h){ if (hold[i]) hold[i].o.held = false; hold[i] = null; return; }
+  const p = mid(h[4],h[8]), np = {x:p.x/W, y:p.y/H};
+  if (h.pinch){
+   if (!hold[i]){
+    let best = null, bd = R*1.4;
+    for (const o of objs) if (!o.held){ const d = Math.hypot(o.x*W-p.x, o.y*H-p.y); if (d < bd){ bd = d; best = o; } }
+    if (best){ hold[i] = {o:best, dx:best.x-np.x, dy:best.y-np.y, last:np}; best.held = true; objs.splice(objs.indexOf(best),1); objs.push(best); }
+   }
+   if (hold[i]){
+    const o = hold[i].o, tx = np.x+hold[i].dx, ty = np.y+hold[i].dy;
+    o.vx = (tx-o.x)/Math.max(dt,.016); o.vy = (ty-o.y)/Math.max(dt,.016);
+    o.x += (tx-o.x)*.6; o.y += (ty-o.y)*.6;
+   }
+  } else if (hold[i]){ hold[i].o.held = false; hold[i].o.vx *= .5; hold[i].o.vy *= .5; hold[i] = null; }
+  cursors.push({x:p.x, y:p.y, on:!!hold[i], pinch:h.pinch});
+ });
+ // soltos: deslizam um pouco e param; não saem da tela
+ for (const o of objs){
+  o.s += (1-o.s)*.2;
+  if (o.held) continue;
+  o.x += o.vx*dt; o.y += o.vy*dt; o.vx *= Math.pow(.02,dt); o.vy *= Math.pow(.02,dt);
+  const mx = R/W, my = R/H;
+  if (o.x < mx || o.x > 1-mx){ o.x = Math.max(mx, Math.min(1-mx, o.x)); o.vx *= -.4; }
+  if (o.y < my || o.y > 1-my){ o.y = Math.max(my, Math.min(1-my, o.y)); o.vy *= -.4; }
+ }
+ // perto da pinça: destaca o objeto que vai ser pego
+ const near = new Set();
+ for (const c of cursors) if (!c.on) for (const o of objs) if (Math.hypot(o.x*W-c.x, o.y*H-c.y) < R*1.4) near.add(o);
+ g.textAlign = 'center'; g.textBaseline = 'middle';
+ for (const o of objs){
+  const x = o.x*W, y = o.y*H, lift = o.held ? 1.18 : near.has(o) ? 1.08 : 1, r = R*o.s*lift;
+  g.save();
+  g.fillStyle = `rgba(0,0,0,${o.held ? .25 : .35})`; g.beginPath(); g.ellipse(x, y + r*(o.held ? 1.25 : .95), r*.75, r*.2, 0, 0, 7); g.fill();
+  if (o.held || near.has(o)){ g.shadowColor = rgba(col.glow,1); g.shadowBlur = r*.6; }
+  g.font = `${(r*1.6)|0}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+  g.fillText(o.k, x, y);
+  g.restore();
+ }
+ for (const c of cursors){
+  g.beginPath(); g.arc(c.x, c.y, c.pinch ? R*.18 : R*.28, 0, 7); g.lineWidth = 3;
+  g.strokeStyle = rgba(col.mid,.95); g.stroke();
+  if (c.pinch){ g.fillStyle = rgba(col.mid,.6); g.fill(); }
+ }
 }
 
 function drawHands(hands){
@@ -561,6 +637,7 @@ function draw(landmarks, now){
  else if (S.mode==='portal') portal(hands, now);
  else if (S.mode==='caixas') caixas(hands);
  else if (S.mode==='desenhar') desenhar(slots);
+ else if (S.mode==='objetos') objetos(slots, dt);
  else gestos(hands, dt, now);
  if (S.lines) drawHands(hands);
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
