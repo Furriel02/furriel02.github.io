@@ -2,247 +2,392 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#05070d">
 <title>Mãos mágicas</title>
-<meta name="description" content="Rastreamento de mãos com a câmera: moldura térmica e caixas de pinça.">
+<meta name="description" content="Efeitos de energia nas mãos com a câmera: esfera de energia, portal térmico e caixas de pinça.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
- html,body{margin:0;height:100%;background:#000;color:#fff;font:14px system-ui,sans-serif;overflow:hidden}
- canvas{width:100%;height:100%;object-fit:contain;display:block}
- #bar{position:fixed;left:0;right:0;bottom:0;padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:#000b;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
- button,select{background:#000;color:#fff;border:1px solid #fff;padding:9px 12px;min-height:44px;font:16px system-ui,sans-serif;cursor:pointer;border-radius:8px}
- #msg{top:calc(12px + env(safe-area-inset-top))}
- @media(max-width:600px){#tip{font-size:13px}}
- #tip{width:100%;opacity:.8}
- #msg{position:fixed;top:12px;left:12px;right:12px;text-align:center;text-shadow:0 0 4px #000;pointer-events:none}
+:root{--glass:rgba(12,16,28,.55);--line:rgba(255,255,255,.14);--ink:#fff;--dim:rgba(255,255,255,.65);--acc:#4cc3ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#05070d;color:var(--ink);font:15px/1.4 Sora,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.glass{background:var(--glass);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);border:1px solid var(--line)}
+.ico{width:46px;height:46px;border-radius:50%;display:grid;place-items:center}
+.ico svg{width:22px;height:22px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ico:active{transform:scale(.92)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#top{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;align-items:center;gap:10px;z-index:5}
+#hint{flex:1;min-height:46px;border-radius:23px;padding:8px 16px;display:flex;align-items:center;gap:10px;font-size:13px;line-height:1.3}
+#hint b{font-weight:600}
+#hint .dot{width:9px;height:9px;border-radius:50%;background:#ffcc33;flex:none;box-shadow:0 0 10px #ffcc33}
+#hint.ok .dot{background:#3dff9a;box-shadow:0 0 10px #3dff9a}
+#rec-pill{display:none;position:fixed;top:calc(66px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:20px;background:#e5243b;font-weight:600;font-size:13px;z-index:5}
+#rec-pill.on{display:block}
+
+#bottom{position:fixed;left:0;right:0;bottom:0;padding:0 0 calc(18px + env(safe-area-inset-bottom));z-index:5;background:linear-gradient(transparent,rgba(0,0,0,.55) 40%)}
+#modes{display:flex;justify-content:center;gap:6px;padding:18px 12px 14px}
+#modes button{padding:8px 14px;border-radius:20px;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--dim);transition:.2s}
+#modes button.on{color:#000;background:#fff}
+#row{display:flex;align-items:center;justify-content:space-around;padding:0 24px}
+#shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
+#shutter i{width:60px;height:60px;border-radius:50%;background:#e5243b;transition:.2s}
+#shutter.on i{width:28px;height:28px;border-radius:7px}
+.ui-hidden #top,.ui-hidden #bottom{opacity:0;pointer-events:none}
+#top,#bottom{transition:opacity .25s}
+
+#sheet{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));border-radius:24px;padding:18px 18px 20px;z-index:8;transform:translateY(120%);transition:transform .3s cubic-bezier(.2,.9,.3,1);max-width:520px;margin:0 auto}
+#sheet.open{transform:none}
+#sheet h3{margin:0 0 14px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+.lbl{font-size:12px;color:var(--dim);margin:14px 0 8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{padding:9px 14px;border-radius:18px;border:1px solid var(--line);font-size:13px}
+.chips button.on{background:#fff;color:#000;border-color:#fff}
+.sw{width:40px;height:40px;border-radius:50%;border:3px solid transparent!important;padding:0!important}
+.sw.on{border-color:#fff!important}
+.tog{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.tog i{width:46px;height:28px;border-radius:14px;background:rgba(255,255,255,.2);position:relative;transition:.2s}
+.tog i::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s}
+.tog.on i{background:#3dff9a}.tog.on i::after{left:21px}
+#scrim{position:fixed;inset:0;z-index:7;display:none}#scrim.on{display:block}
+
+#start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:24px;text-align:center;background:radial-gradient(circle at 50% 38%,#12306a 0,#05070d 62%)}
+#orb{width:150px;height:150px;margin:0 auto 26px;border-radius:50%;background:radial-gradient(circle at 50% 50%,#fff 0 12%,#9fe3ff 26%,#2b8bff 52%,rgba(20,80,255,0) 72%);box-shadow:0 0 80px 20px rgba(60,150,255,.45);animation:pulse 2.2s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.08);box-shadow:0 0 110px 30px rgba(60,150,255,.6)}}
+#start h1{font-size:38px;line-height:1.05;margin:0 0 10px;font-weight:800}
+#start p{color:var(--dim);margin:0 auto 28px;max-width:300px}
+#go{background:#fff;color:#000;font-weight:800;font-size:17px;padding:16px 34px;border-radius:30px;box-shadow:0 10px 40px rgba(80,170,255,.35)}
+#go:disabled{opacity:.5}
+#load{margin-top:16px;font-size:13px;color:var(--dim);min-height:18px}
+#toast{position:fixed;left:50%;bottom:calc(190px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;padding:10px 16px;border-radius:18px;font-size:13px;z-index:6;transition:.3s;white-space:nowrap;pointer-events:none}
+#toast.on{opacity:1;transform:translate(-50%,0)}
 </style>
 </head>
 <body>
-<canvas id="c" width="1280" height="720"></canvas>
-<div id="msg">Carregando…</div>
-<div id="bar">
- <button id="rec">Gravar (R)</button>
- <button id="mode"></button>
- <select id="inside">
-  <option value="termico">Dentro: térmico</option>
-  <option value="copia">Dentro: cópia da câmera</option>
-  <option value="negativo">Dentro: negativo</option>
-  <option value="pixel">Dentro: pixelado</option>
- </select>
- <button id="flip">Virar câmera</button>
- <button id="cores">Cores</button>
- <button id="lines">Linhas</button>
- <button id="undo">Desfazer</button>
- <button id="clear">Limpar (C)</button>
- <button id="hide">Esconder (H)</button>
- <div id="tip"></div>
+<canvas id="c" width="720" height="1280"></canvas>
+
+<div id="top">
+ <div id="hint" class="glass"><span class="dot"></span><span id="hintText">Procurando suas mãos…</span></div>
+ <button class="ico glass" id="flip" aria-label="Virar câmera"><svg viewBox="0 0 24 24"><path d="M3 7h3l2-3h8l2 3h3v12H3z"/><path d="M9 13a3 3 0 0 1 5-2.2M15 13a3 3 0 0 1-5 2.2"/><path d="M14 9v2h-2M10 17v-2h2"/></svg></button>
+ <button class="ico glass" id="opts" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
 </div>
+<div id="rec-pill">● REC <span id="recTime">0:00</span></div>
+
+<div id="bottom">
+ <div id="modes">
+  <button data-m="esfera" class="on">Esfera</button>
+  <button data-m="portal">Portal</button>
+  <button data-m="caixas">Caixas</button>
+ </div>
+ <div id="row">
+  <button class="ico glass" id="clear" aria-label="Limpar"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+  <button id="shutter" aria-label="Gravar"><i></i></button>
+  <button class="ico glass" id="hide" aria-label="Esconder botões"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20 20 4"/></svg></button>
+ </div>
+</div>
+
+<div id="scrim"></div>
+<div id="sheet" class="glass">
+ <h3>Ajustes <button class="ico" id="closeSheet" aria-label="Fechar" style="width:36px;height:36px"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h3>
+ <div class="lbl">Cor da energia</div>
+ <div class="chips" id="colors"></div>
+ <div class="lbl">Dentro do portal e das caixas</div>
+ <div class="chips" id="insides">
+  <button data-v="termico" class="on">Térmico</button><button data-v="copia">Câmera</button><button data-v="negativo">Negativo</button><button data-v="pixel">Pixelado</button>
+ </div>
+ <div class="lbl"></div>
+ <button class="tog" id="tLines" style="width:100%"><span>Mostrar pontos das mãos</span><i></i></button>
+ <button class="tog on" id="tGlow" style="width:100%"><span>Brilho nas bordas</span><i></i></button>
+</div>
+
+<div id="start">
+ <div>
+  <div id="orb"></div>
+  <h1>Mãos mágicas</h1>
+  <p>Crie esferas de energia, portais e caixas com as mãos, direto pela câmera.</p>
+  <button id="go" disabled>Carregando…</button>
+  <div id="load">Baixando o detector de mãos…</div>
+ </div>
+</div>
+<div id="toast" class="glass"></div>
+
 <script type="module">
+{
 const $ = id => document.getElementById(id);
 const cv = $('c'), g = cv.getContext('2d');
 const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.setAttribute('playsinline','');
-let facing = 'user';
-const cam = document.createElement('canvas'), cg = cam.getContext('2d');           // quadro espelhado
+const cam = document.createElement('canvas'), cg = cam.getContext('2d');
 const fx = document.createElement('canvas'), fg = fx.getContext('2d', {willReadFrequently:true});
 
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
-const PALETTES = [
+// cor da esfera: [brilho externo, meio, núcleo] + paleta térmica
+const COLORS = [
+ {name:'Azul',   glow:[60,150,255], mid:[120,210,255], sw:'#3aa0ff'},
+ {name:'Roxo',   glow:[170,70,255], mid:[220,150,255], sw:'#a64dff'},
+ {name:'Fogo',   glow:[255,110,20], mid:[255,200,90],  sw:'#ff7a1a'},
+ {name:'Verde',  glow:[30,230,120], mid:[160,255,200], sw:'#22e07a'}
+];
+const HEAT = [
  [[10,0,60],[90,0,200],[230,0,120],[255,120,0],[255,240,80]],
  [[0,0,80],[0,120,255],[0,255,180],[200,255,0],[255,60,0]],
- [[0,0,0],[60,0,90],[200,40,60],[255,160,0],[255,255,255]]
+ [[0,0,0],[60,0,90],[200,40,60],[255,160,0],[255,255,255]],
+ [[0,10,30],[0,90,60],[0,200,120],[150,255,160],[255,255,255]]
 ].map(stops => Array.from({length:256}, (_,i) => {
  const t = i/255*(stops.length-1), a = Math.min(stops.length-2, t|0), f = t-a;
  return stops[a].map((v,k) => v + (stops[a+1][k]-v)*f);
 }));
 
-let mode = 1, palette = 0, showLines = true, glow = true;
-let frameOn = false, lastTwo = 0, boxes = [], drags = [], recorder = null;
-const pinched = [];
+const S = {mode:'esfera', color:0, inside:'termico', lines:false, glow:true, facing:'user'};
+try { Object.assign(S, JSON.parse(localStorage.getItem('maos') || '{}')); } catch(e){}
+const save = () => { try { localStorage.setItem('maos', JSON.stringify(S)); } catch(e){} };
 
+let frameOn = false, lastTwo = 0, boxes = [], drags = [], recorder = null, recStart = 0, lastSeen = 0;
+const pinched = [], orbs = [];
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
 const mid  = (a,b) => ({x:(a.x+b.x)/2, y:(a.y+b.y)/2});
+const rgba = (c,a) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
 
-function setMode(m){
- mode = m; frameOn = false; drags = [];
- $('mode').textContent = m===1 ? 'Modo: moldura térmica' : 'Modo: caixas de pinça';
- $('undo').hidden = m===1;
- $('inside').value = m===1 ? 'termico' : 'copia';
- $('tip').textContent = m===1
-  ? 'Faça pinça (polegar + indicador) com as duas mãos, encoste uma na outra e afaste. Toque na tela para mostrar os botões.'
-  : 'Faça a pinça e arraste para esticar uma caixa (pinça parada = quadrado). Toque na tela para mostrar os botões.';
+// ---------- interface ----------
+const HINTS = {
+ esfera:'<b>Abra a mão</b> de frente pra câmera e segure pra carregar a esfera',
+ portal:'<b>Pinça com as duas mãos</b> (polegar + indicador), junte e afaste',
+ caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado'
+};
+function setHint(found){
+ $('hint').classList.toggle('ok', found);
+ $('hintText').innerHTML = found ? HINTS[S.mode] : 'Procurando suas mãos… mostre a palma pra câmera';
 }
-const clearAll = () => { boxes = []; drags = []; frameOn = false; };
+function setMode(m){
+ S.mode = m; frameOn = false; drags = []; save();
+ document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m===m));
+ setHint(performance.now()-lastSeen < 1000);
+ toast(m==='esfera' ? 'Esfera de energia' : m==='portal' ? 'Portal térmico' : 'Caixas de pinça');
+}
+let toastT;
+function toast(t){ const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 1600); }
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+
+$('colors').innerHTML = COLORS.map((c,i) => `<button class="sw" data-i="${i}" aria-label="${c.name}" style="background:${c.sw}"></button>`).join('');
+function syncSheet(){
+ document.querySelectorAll('#colors button').forEach(b => b.classList.toggle('on', +b.dataset.i===S.color));
+ document.querySelectorAll('#insides button').forEach(b => b.classList.toggle('on', b.dataset.v===S.inside));
+ $('tLines').classList.toggle('on', S.lines); $('tGlow').classList.toggle('on', S.glow);
+}
+$('colors').onclick = e => { const b = e.target.closest('button'); if (b){ S.color = +b.dataset.i; save(); syncSheet(); } };
+$('insides').onclick = e => { const b = e.target.closest('button'); if (b){ S.inside = b.dataset.v; save(); syncSheet(); } };
+$('tLines').onclick = () => { S.lines = !S.lines; save(); syncSheet(); };
+$('tGlow').onclick = () => { S.glow = !S.glow; save(); syncSheet(); };
+const sheet = open => { $('sheet').classList.toggle('open', open); $('scrim').classList.toggle('on', open); };
+$('opts').onclick = () => sheet(true); $('closeSheet').onclick = $('scrim').onclick = () => sheet(false);
+$('clear').onclick = () => { boxes = []; drags = []; frameOn = false; orbs.length = 0; toast('Limpo'); };
+$('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
+cv.onclick = () => document.body.classList.remove('ui-hidden');
+$('flip').onclick = async () => { S.facing = S.facing==='user' ? 'environment' : 'user'; save(); try { await startCam(); } catch(e){ toast('Não deu pra trocar a câmera'); } };
 
 function toggleRec(){
- if (recorder){ recorder.stop(); recorder = null; $('rec').textContent = 'Gravar (R)'; return; }
- const type = ['video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
- const chunks = [], r = new MediaRecorder(cv.captureStream(30), {mimeType:type, videoBitsPerSecond:8e6});
- r.ondataavailable = e => chunks.push(e.data);
+ if (recorder){ recorder.stop(); recorder = null; $('shutter').classList.remove('on'); $('rec-pill').classList.remove('on'); return; }
+ if (!window.MediaRecorder || !cv.captureStream){ toast('Seu navegador não grava vídeo'); return; }
+ const type = ['video/mp4','video/webm;codecs=vp9','video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+ const chunks = [], r = new MediaRecorder(cv.captureStream(30), type ? {mimeType:type, videoBitsPerSecond:8e6} : undefined);
+ r.ondataavailable = e => e.data.size && chunks.push(e.data);
  r.onstop = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob(chunks, {type}));
-  a.download = 'maos.' + (type.includes('mp4') ? 'mp4' : 'webm');
-  a.click();
+  const blob = new Blob(chunks, {type:r.mimeType}), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'maos-magicas.' + (r.mimeType.includes('mp4') ? 'mp4' : 'webm');
+  document.body.append(a); a.click(); a.remove();
+  toast('Vídeo salvo nos Downloads');
  };
- r.start(); recorder = r; $('rec').textContent = '● Parar (R)';
+ r.start(); recorder = r; recStart = performance.now();
+ $('shutter').classList.add('on'); $('rec-pill').classList.add('on');
 }
-const toggleBar = () => $('bar').hidden = !$('bar').hidden;
-$('bar').style.removeProperty('display');
-const css = document.createElement('style'); css.textContent = '#bar[hidden]{display:none}'; document.head.append(css);
-$('rec').onclick = toggleRec;
-$('mode').onclick = () => setMode(mode===1 ? 2 : 1);
-$('clear').onclick = clearAll;
-$('hide').onclick = toggleBar;
-$('cores').onclick = () => palette = (palette+1) % 3;
-$('lines').onclick = () => showLines = !showLines;
-$('undo').onclick = () => boxes.pop();
-cv.onclick = () => { if ($('bar').hidden) toggleBar(); };
-$('flip').onclick = async () => { facing = facing==='user' ? 'environment' : 'user'; try { await startCam(); } catch(e){ $('msg').textContent = 'Erro na câmera: ' + e.message; } };
-addEventListener('keydown', e => {
- const k = e.key.toLowerCase(), s = $('inside');
- if (k==='1' || k==='2') setMode(+k);
- else if (k==='c') clearAll();
- else if (k==='z') boxes.pop();
- else if (k==='h') toggleBar();
- else if (k==='r') toggleRec();
- else if (k==='s') showLines = !showLines;
- else if (k==='g') glow = !glow;
- else if (k==='v') s.selectedIndex = (s.selectedIndex+1) % s.options.length;
- else if (k==='[' || k===']') palette = (palette + (k===']'?1:2)) % 3;
-});
+$('shutter').onclick = toggleRec;
+syncSheet();
 
-// Gera a imagem que aparece dentro da moldura/caixas
+// ---------- efeitos ----------
 function renderInside(){
- const kind = $('inside').value, W = cv.width, H = cv.height;
- if (kind==='copia') return cam;
- const w = kind==='pixel' ? 64 : 480, h = Math.round(w*H/W);
+ const W = cv.width, H = cv.height;
+ if (S.inside==='copia') return cam;
+ const w = S.inside==='pixel' ? 48 : 360, h = Math.round(w*H/W);
  if (fx.width!==w || fx.height!==h){ fx.width = w; fx.height = h; }
  fg.drawImage(cam, 0, 0, w, h);
- if (kind==='pixel') return fx;
- const img = fg.getImageData(0,0,w,h), d = img.data, lut = PALETTES[palette];
+ if (S.inside==='pixel') return fx;
+ const img = fg.getImageData(0,0,w,h), d = img.data, lut = HEAT[S.color];
  for (let i=0; i<d.length; i+=4){
-  if (kind==='negativo'){ d[i]=255-d[i]; d[i+1]=255-d[i+1]; d[i+2]=255-d[i+2]; continue; }
-  const l = d[i]*.3 + d[i+1]*.59 + d[i+2]*.11;
-  const c = lut[Math.max(0, Math.min(255, ((l-128)*1.4+128)|0))];
+  if (S.inside==='negativo'){ d[i]=255-d[i]; d[i+1]=255-d[i+1]; d[i+2]=255-d[i+2]; continue; }
+  const c = lut[Math.max(0, Math.min(255, ((d[i]*.3+d[i+1]*.59+d[i+2]*.11-128)*1.4+128)|0))];
   d[i]=c[0]; d[i+1]=c[1]; d[i+2]=c[2];
  }
  fg.putImageData(img,0,0);
  return fx;
 }
-
+function drawInside(){ g.imageSmoothingEnabled = S.inside!=='pixel'; g.drawImage(renderInside(), 0, 0, cv.width, cv.height); g.imageSmoothingEnabled = true; }
 function outline(path){
+ const c = COLORS[S.color];
  g.save(); g.strokeStyle = '#fff'; g.lineWidth = 3;
- if (glow){ g.shadowColor = '#0ff'; g.shadowBlur = 20; }
+ if (S.glow){ g.shadowColor = rgba(c.glow,1); g.shadowBlur = 22; }
  path(); g.stroke(); g.restore();
 }
 
-function heatFrame(hands, now){
+function isOpen(h){
+ let n = 0;
+ for (const [tip,pip] of [[8,6],[12,10],[16,14],[20,18]]) if (dist(h[tip],h[0]) > dist(h[pip],h[0])*1.12) n++;
+ return n >= 3;
+}
+
+function esfera(hands, dt, t){
+ const col = COLORS[S.color];
+ hands.forEach((h,i) => {
+  const o = orbs[i] || (orbs[i] = {charge:0, x:0, y:0, r:0, parts:[]});
+  const size = dist(h[0],h[9]);
+  const cx = (h[0].x+h[5].x+h[9].x+h[13].x+h[17].x)/5, cy = (h[0].y+h[5].y+h[9].y+h[13].y+h[17].y)/5;
+  if (!o.charge){ o.x = cx; o.y = cy; }
+  o.x += (cx-o.x)*.5; o.y += (cy-o.y)*.5; o.r += (size*.62-o.r)*.3;
+  o.open = isOpen(h);
+ });
+ orbs.forEach((o,i) => {
+  if (!hands[i]) o.open = false;
+  o.charge = Math.max(0, Math.min(1, o.charge + (o.open ? dt*1.6 : -dt*3)));
+  if (o.charge <= 0){ o.parts.length = 0; return; }
+  const k = 1 - Math.pow(1-o.charge, 3), r = o.r*k, x = o.x + (Math.random()-.5)*r*.06, y = o.y + (Math.random()-.5)*r*.06;
+  g.save(); g.globalCompositeOperation = 'lighter';
+  // brilho externo
+  let gr = g.createRadialGradient(x,y,r*.2,x,y,r*2.4);
+  gr.addColorStop(0, rgba(col.glow,.55*k)); gr.addColorStop(1, rgba(col.glow,0));
+  g.fillStyle = gr; g.beginPath(); g.arc(x,y,r*2.4,0,7); g.fill();
+  // corpo
+  gr = g.createRadialGradient(x,y,0,x,y,r);
+  gr.addColorStop(0, 'rgba(255,255,255,.95)'); gr.addColorStop(.35, rgba(col.mid,.8)); gr.addColorStop(.8, rgba(col.glow,.45)); gr.addColorStop(1, rgba(col.glow,0));
+  g.fillStyle = gr; g.beginPath(); g.arc(x,y,r,0,7); g.fill();
+  // redemoinho
+  g.lineCap = 'round';
+  for (let j=0; j<16; j++){
+   const sp = 3 + (j%4)*1.7, rot = t*sp*(j%2 ? 1 : -1.3) + j*1.7, rr = r*(.45 + (j%5)*.11);
+   g.strokeStyle = j%3 ? rgba(col.mid,.55) : 'rgba(255,255,255,.8)';
+   g.lineWidth = Math.max(1.5, r*.035);
+   g.beginPath(); g.ellipse(x, y, rr, rr*(.25+(j%3)*.18), rot*.35, rot, rot + 1.6 + (j%3)*.6); g.stroke();
+  }
+  // partículas sugadas pra dentro
+  if (o.parts.length < 60) for (let n=0; n<3; n++){ const a = Math.random()*7; o.parts.push({a, d:r*(1.6+Math.random()*1.4), s:.6+Math.random()}); }
+  g.fillStyle = rgba(col.mid,.9);
+  o.parts = o.parts.filter(p => {
+   p.a += dt*6*p.s; p.d -= dt*r*1.8*p.s;
+   if (p.d < r*.3) return false;
+   g.beginPath(); g.arc(x + Math.cos(p.a)*p.d, y + Math.sin(p.a)*p.d*.8, Math.max(1.2, r*.03), 0, 7); g.fill();
+   return true;
+  });
+  // núcleo
+  gr = g.createRadialGradient(x,y,0,x,y,r*.32);
+  gr.addColorStop(0,'#fff'); gr.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(x,y,r*.32,0,7); g.fill();
+  g.restore();
+ });
+}
+
+function portal(hands, now){
  if (hands.length===2){
   lastTwo = now;
-  const [L,R] = [...hands].sort((a,b) => a[0].x-b[0].x);
+  const [L,R] = hands;
   const size = (dist(L[0],L[9]) + dist(R[0],R[9]))/2;
-  if (pinched.filter(Boolean).length===2 && dist(L[8],R[8]) < size*1.5) frameOn = true;
+  if (pinched[0] && pinched[1] && dist(L[8],R[8]) < size*1.5) frameOn = true;
   if (!frameOn) return;
   const q = [L[8], R[8], R[4], L[4]].map(p => ({x:p.x, y:p.y}));
-  // altura mínima enquanto os dedos ainda estão em pinça
-  for (const [t,b] of [[0,3],[1,2]]) if (dist(q[t],q[b]) < 60){
-   const m = mid(q[t],q[b]); q[t] = {x:m.x, y:m.y-30}; q[b] = {x:m.x, y:m.y+30};
-  }
+  for (const [a,b] of [[0,3],[1,2]]) if (dist(q[a],q[b]) < 60){ const m = mid(q[a],q[b]); q[a] = {x:m.x,y:m.y-30}; q[b] = {x:m.x,y:m.y+30}; }
   const path = () => { g.beginPath(); q.forEach((p,i) => i ? g.lineTo(p.x,p.y) : g.moveTo(p.x,p.y)); g.closePath(); };
-  g.save(); path(); g.clip(); g.drawImage(renderInside(), 0, 0, cv.width, cv.height); g.restore();
+  g.save(); path(); g.clip(); drawInside(); g.restore();
   outline(path);
  } else if (now-lastTwo > 800) frameOn = false;
 }
 
 function toBox(d){
- let w = d.end.x-d.start.x, h = d.end.y-d.start.y;
- if (Math.abs(w)<40 && Math.abs(h)<40) return {x:d.start.x-90, y:d.start.y-90, w:180, h:180};
+ const w = d.end.x-d.start.x, h = d.end.y-d.start.y, s = Math.min(cv.width,cv.height)*.28;
+ if (Math.abs(w)<40 && Math.abs(h)<40) return {x:d.start.x-s/2, y:d.start.y-s/2, w:s, h:s};
  return {x:Math.min(d.start.x,d.end.x), y:Math.min(d.start.y,d.end.y), w:Math.max(40,Math.abs(w)), h:Math.max(40,Math.abs(h))};
 }
-
-function pinchBoxes(hands){
- // cada arrasto é seguido pela posição, não pela ordem das mãos
- const points = hands.map((h,i) => pinched[i] ? mid(h[4],h[8]) : null).filter(Boolean);
- const next = [];
+function caixas(hands){
+ const pts = hands.map((h,i) => pinched[i] ? mid(h[4],h[8]) : null).filter(Boolean), next = [];
  for (const d of drags){
   let best = -1;
-  points.forEach((p,i) => { if (dist(p,d.end)<250 && (best<0 || dist(p,d.end)<dist(points[best],d.end))) best = i; });
-  if (best>=0) next.push({start:d.start, end:points.splice(best,1)[0], lost:0});
-  else if (++d.lost < 5) next.push(d);          // tolera falhas de 1 a 4 quadros
+  pts.forEach((p,i) => { if (dist(p,d.end)<250 && (best<0 || dist(p,d.end)<dist(pts[best],d.end))) best = i; });
+  if (best>=0) next.push({start:d.start, end:pts.splice(best,1)[0], lost:0});
+  else if (++d.lost < 5) next.push(d);
   else boxes.push(toBox(d));
  }
- drags = next.concat(points.map(p => ({start:p, end:p, lost:0})));
- const all = boxes.concat(drags.map(toBox)), src = all.length ? renderInside() : null;
+ drags = next.concat(pts.map(p => ({start:p, end:p, lost:0})));
+ const all = boxes.concat(drags.map(toBox));
+ if (!all.length) return;
+ all.forEach((b,i) => { if (i){ const a = all[i-1]; g.beginPath(); g.moveTo(a.x+a.w/2,a.y+a.h/2); g.lineTo(b.x+b.w/2,b.y+b.h/2); g.strokeStyle='rgba(255,255,255,.5)'; g.lineWidth=2; g.stroke(); } });
  all.forEach((b,i) => {
-  if (i){ const a = all[i-1]; g.beginPath(); g.moveTo(a.x+a.w/2, a.y+a.h/2); g.lineTo(b.x+b.w/2, b.y+b.h/2); g.strokeStyle='#fff8'; g.lineWidth=2; g.stroke(); }
- });
- all.forEach((b,i) => {
-  g.drawImage(src, b.x, b.y, b.w, b.h);
+  g.save(); g.beginPath(); g.rect(b.x,b.y,b.w,b.h); g.clip(); drawInside(); g.restore();
   outline(() => { g.beginPath(); g.rect(b.x,b.y,b.w,b.h); });
-  g.fillStyle = '#fff'; g.font = '16px monospace';
-  g.fillText(`#${String(i+1).padStart(2,'0')}  ${((b.x+b.w/2)/cv.width).toFixed(2)} ${((b.y+b.h/2)/cv.height).toFixed(2)}`, b.x, b.y-8);
+  g.fillStyle = '#fff'; g.font = `600 ${Math.round(cv.width/45)+8}px Sora, sans-serif`;
+  g.fillText('#' + String(i+1).padStart(2,'0'), b.x, b.y-8);
  });
 }
 
 function drawHands(hands){
+ const c = COLORS[S.color];
  for (const h of hands){
-  g.strokeStyle = '#e33'; g.lineWidth = 4; g.beginPath();
+  g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 3; g.beginPath();
   for (const [a,b] of BONES){ g.moveTo(h[a].x,h[a].y); g.lineTo(h[b].x,h[b].y); }
-  g.stroke(); g.fillStyle = '#5f5';
-  for (const p of h){ g.beginPath(); g.arc(p.x,p.y,7,0,7); g.fill(); }
+  g.stroke(); g.fillStyle = rgba(c.mid,1);
+  for (const p of h){ g.beginPath(); g.arc(p.x,p.y,5,0,7); g.fill(); }
  }
 }
 
+let lastT = performance.now();
 function draw(landmarks, now){
- const W = cv.width, H = cv.height;
- const mir = facing==='user';
+ const W = cv.width, H = cv.height, dt = Math.min(.1, (now-lastT)/1000); lastT = now;
+ const mir = S.facing==='user';
  cg.setTransform(mir?-1:1,0,0,1,mir?W:0,0); cg.drawImage(video,0,0,W,H);
  g.drawImage(cam,0,0);
- const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H})))
-  .sort((a,b) => a[0].x-b[0].x);
+ const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H}))).sort((a,b) => a[0].x-b[0].x);
  pinched.length = hands.length;
- hands.forEach((h,i) => {
-  const r = dist(h[4],h[8]) / dist(h[0],h[9]);
-  pinched[i] = pinched[i] ? r<0.45 : r<0.3;     // folga para não piscar
- });
- mode===1 ? heatFrame(hands, now) : pinchBoxes(hands);
- if (showLines) drawHands(hands);
+ hands.forEach((h,i) => { const r = dist(h[4],h[8])/dist(h[0],h[9]); pinched[i] = pinched[i] ? r<.45 : r<.3; });
+ if (hands.length) lastSeen = now;
+ const found = now-lastSeen < 1000;
+ if (found !== $('hint').classList.contains('ok')) setHint(found);
+ if (S.mode==='esfera') esfera(hands, dt, now/1000);
+ else if (S.mode==='portal') portal(hands, now);
+ else caixas(hands);
+ if (S.lines) drawHands(hands);
+ if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
 }
 
-setMode(1);
 async function startCam(){
  if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
- video.srcObject = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:facing, width:{ideal:1280}, height:{ideal:720}}});
+ video.srcObject = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:S.facing, width:{ideal:1280}, height:{ideal:720}}});
  await video.play();
- await new Promise(ok => video.videoWidth ? ok() : video.onloadedmetadata = ok);
+ if (!video.videoWidth) await new Promise(ok => video.onloadedmetadata = ok);
  cv.width = cam.width = video.videoWidth; cv.height = cam.height = video.videoHeight;
- clearAll();
+ boxes = []; drags = []; orbs.length = 0;
 }
+
+let tracker;
+setMode(S.mode); $('toast').classList.remove('on');
 try {
  const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
  const {HandLandmarker, FilesetResolver} = await import(base + '/vision_bundle.mjs');
  const files = await FilesetResolver.forVisionTasks(base + '/wasm');
- const options = delegate => ({
-  baseOptions:{delegate, modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-  runningMode:'VIDEO', numHands:2
- });
- const tracker = await HandLandmarker.createFromOptions(files, options('GPU'))
-  .catch(() => HandLandmarker.createFromOptions(files, options('CPU')));
- $('msg').textContent = 'Permita o uso da câmera…';
- await startCam();
- $('msg').textContent = '';
+ const opt = delegate => ({baseOptions:{delegate, modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'}, runningMode:'VIDEO', numHands:2});
+ tracker = await HandLandmarker.createFromOptions(files, opt('GPU')).catch(() => HandLandmarker.createFromOptions(files, opt('CPU')));
+ $('go').disabled = false; $('go').textContent = 'Abrir câmera'; $('load').textContent = '';
+} catch(e){
+ $('load').textContent = 'Não carregou o detector. Confira a internet e recarregue.'; console.error(e);
+}
+$('go').onclick = async () => {
+ $('go').disabled = true; $('load').textContent = 'Permita o uso da câmera…';
+ try { await startCam(); } catch(e){ $('go').disabled = false; $('load').textContent = 'Sem acesso à câmera. Libere nas permissões do navegador.'; return; }
+ $('start').remove(); toast(HINTS[S.mode].replace(/<[^>]+>/g,''));
  let last = -1, found = [];
  (function loop(){
   const now = performance.now();
-  if (video.currentTime !== last){
-   last = video.currentTime;
-   found = tracker.detectForVideo(video, now).landmarks;
-   draw(found, now);
-  }
+  if (video.currentTime !== last){ last = video.currentTime; found = tracker.detectForVideo(video, now).landmarks; }
+  draw(found, now);
   requestAnimationFrame(loop);
  })();
-} catch (e) {
- $('msg').textContent = 'Erro: ' + e.message + ' — confira a internet e a permissão da câmera.';
- console.error(e);
+};
 }
 </script>
 </body>
