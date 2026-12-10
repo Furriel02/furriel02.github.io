@@ -258,9 +258,9 @@ function renderInside(){
 function drawInside(){ g.imageSmoothingEnabled = S.inside!=='pixel'; g.drawImage(renderInside(), 0, 0, cv.width, cv.height); g.imageSmoothingEnabled = true; }
 function outline(path){
  const c = COLORS[S.color];
- g.save(); g.strokeStyle = '#fff'; g.lineWidth = 3;
- if (S.glow){ g.shadowColor = rgba(c.glow,1); g.shadowBlur = 22; }
- path(); g.stroke(); g.restore();
+ g.save(); path();
+ if (S.glow){ g.strokeStyle = rgba(c.glow,.25); g.lineWidth = 16; g.stroke(); g.strokeStyle = rgba(c.glow,.5); g.lineWidth = 8; g.stroke(); }
+ g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(); g.restore();
 }
 
 function isOpen(h){
@@ -465,7 +465,8 @@ function bigText(txt, x, y, size, alpha, rot){
  const col = COLORS[S.color];
  g.save(); g.translate(x,y); g.rotate(rot||0); g.globalAlpha = alpha;
  g.font = `800 ${size|0}px Sora, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
- g.shadowColor = rgba(col.glow,1); g.shadowBlur = size*.35;
+ g.lineJoin = 'round';
+ g.lineWidth = size*.3; g.strokeStyle = rgba(col.glow,.25); g.strokeText(txt,0,0);
  g.lineWidth = size*.08; g.strokeStyle = rgba(col.glow,1); g.strokeText(txt,0,0);
  g.fillStyle = '#fff'; g.fillText(txt,0,0);
  g.restore();
@@ -499,7 +500,7 @@ function gestos(hands, dt, now){
  const six = recent && G.rev.length >= 2;
  G.aura = Math.max(0, Math.min(1, G.aura + (six ? dt*3.5 : -dt*1.6)));
  if (G.aura > 0){
-  if (seg && now-lastSeg > 70) segment(now);
+  if (seg && now-lastSeg > 100) segment(now);
   drawAura(hands, t);
   if (L){
    const s = sz*1.25*(.6 + .4*G.aura);
@@ -539,8 +540,8 @@ function gestos(hands, dt, now){
    g.globalAlpha = Math.min(1,p.life); g.fillStyle = `hsl(${p.hue},95%,60%)`;
    g.translate(p.x,p.y); g.rotate(p.rot); g.fillRect(-W*.012,-W*.006,W*.024,W*.012); g.setTransform(1,0,0,1,0,0);
   } else {
-   g.globalAlpha = Math.min(1,p.life); g.fillStyle = '#ff4d8d'; g.shadowColor = '#ff4d8d'; g.shadowBlur = 12;
-   g.translate(p.x,p.y); g.rotate(p.rot); heartPath(0,0,p.s); g.fill(); g.setTransform(1,0,0,1,0,0); g.shadowBlur = 0;
+   g.globalAlpha = Math.min(1,p.life); g.fillStyle = '#ff4d8d';
+   g.translate(p.x,p.y); g.rotate(p.rot); heartPath(0,0,p.s); g.fill(); g.setTransform(1,0,0,1,0,0);
   }
   return true;
  });
@@ -597,9 +598,9 @@ function objetos(slots, dt){
   const x = o.x*W, y = o.y*H, lift = o.held ? 1.18 : near.has(o) ? 1.08 : 1, r = R*o.s*lift;
   g.save();
   g.fillStyle = `rgba(0,0,0,${o.held ? .25 : .35})`; g.beginPath(); g.ellipse(x, y + r*(o.held ? 1.25 : .95), r*.75, r*.2, 0, 0, 7); g.fill();
-  if (o.held || near.has(o)){ g.shadowColor = rgba(col.glow,1); g.shadowBlur = r*.6; }
+  if (o.held || near.has(o)){ g.fillStyle = rgba(col.glow,.3); g.beginPath(); g.arc(x,y,r*1.05,0,7); g.fill(); }
   g.font = `${(r*1.6)|0}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
-  g.fillText(o.k, x, y);
+  g.fillStyle = '#000'; g.fillText(o.k, x, y);
   g.restore();
  }
  for (const c of cursors){
@@ -621,13 +622,11 @@ function drawHands(hands){
 
 let lastT = performance.now();
 function draw(landmarks, now){
- if (video.videoWidth && (video.videoWidth !== cv.width || video.videoHeight !== cv.height)){
-  cv.width = cam.width = video.videoWidth; cv.height = cam.height = video.videoHeight; strokes = []; boxes = [];
- }
+ if (video.videoWidth){ const [w,h] = fit(); if (w !== cv.width || h !== cv.height){ sizeCanvases(); strokes = []; boxes = []; } }
  const W = cv.width, H = cv.height, dt = Math.min(.1, (now-lastT)/1000); lastT = now;
  const mir = S.facing==='user';
- cg.setTransform(mir?-1:1,0,0,1,mir?W:0,0); cg.drawImage(video,0,0,W,H);
- g.drawImage(cam,0,0);
+ g.setTransform(mir?-1:1,0,0,1,mir?W:0,0); g.drawImage(video,0,0,W,H); g.setTransform(1,0,0,1,0,0);
+ if (S.mode==='portal' || S.mode==='caixas' || S.mode==='gestos') cg.drawImage(cv,0,0);
  const hands = landmarks.map(h => h.map(p => ({x:(mir?1-p.x:p.x)*W, y:p.y*H}))).sort((a,b) => a[0].x-b[0].x);
  const slots = toSlots(hands, now);
  if (hands.length) lastSeen = now;
@@ -643,12 +642,15 @@ function draw(landmarks, now){
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
 }
 
+const MAXSIDE = 960;
+function fit(){ const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, MAXSIDE/Math.max(vw,vh)); return [Math.round(vw*k), Math.round(vh*k)]; }
+function sizeCanvases(){ const [w,h] = fit(); cv.width = cam.width = w; cv.height = cam.height = h; }
 async function startCam(){
  if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
- video.srcObject = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:S.facing, width:{ideal:1280}, height:{ideal:720}}});
+ video.srcObject = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:S.facing, width:{ideal:960}, height:{ideal:540}, frameRate:{ideal:30}}});
  await video.play();
  if (!video.videoWidth) await new Promise(ok => video.onloadedmetadata = ok);
- cv.width = cam.width = video.videoWidth; cv.height = cam.height = video.videoHeight;
+ sizeCanvases();
  boxes = []; drags = []; orbs.length = 0; strokes = []; cur = [];
 }
 
@@ -672,6 +674,18 @@ try {
 } catch(e){
  $('load').textContent = 'Não carregou o detector. Confira a internet e recarregue.'; console.error(e);
 }
+// as mãos mostradas deslizam até a última detecção: movimento liso mesmo com o detector mais lento
+function follow(shown, targets){
+ const used = new Set();
+ return targets.map(t => {
+  let best = -1, bd = .25;
+  shown.forEach((s,i) => { if (used.has(i)) return; const d = Math.hypot(s[0].x-t[0].x, s[0].y-t[0].y); if (d < bd){ bd = d; best = i; } });
+  if (best < 0) return t.map(p => ({x:p.x, y:p.y}));
+  used.add(best);
+  const k = Math.min(1, .5 + bd*8);
+  return shown[best].map((p,i) => ({x:p.x + (t[i].x-p.x)*k, y:p.y + (t[i].y-p.y)*k}));
+ });
+}
 let wake = null;
 async function keepAwake(){ try { wake = await navigator.wakeLock?.request('screen'); } catch(e){} }
 document.addEventListener('visibilitychange', async () => {
@@ -684,14 +698,24 @@ $('go').onclick = async () => {
  $('go').disabled = true; $('load').textContent = 'Permita o uso da câmera…';
  try { await startCam(); } catch(e){ $('go').disabled = false; $('load').textContent = 'Sem acesso à câmera. Libere nas permissões do navegador.'; return; }
  $('start').remove(); keepAwake(); toast(HINTS[S.mode].replace(/<[^>]+>/g,''));
- let last = -1, found = [];
+ let last = -1, targets = [], shown = [], nframe = 0, every = 1, avg = 16;
+ const det = document.createElement('canvas'), dg = det.getContext('2d');
  (function loop(){
   const now = performance.now();
   if (video.readyState >= 2 && video.currentTime !== last){
    last = video.currentTime;
-   try { found = tracker.detectForVideo(video, now).landmarks; } catch(e){ found = []; }
+   if (++nframe % every === 0){
+    const w = 384, h = Math.round(384*video.videoHeight/video.videoWidth);
+    if (det.width !== w || det.height !== h){ det.width = w; det.height = h; }
+    dg.drawImage(video, 0, 0, w, h);
+    const t0 = performance.now();
+    try { targets = tracker.detectForVideo(det, now).landmarks; } catch(e){ targets = []; }
+    avg = avg*.85 + (performance.now()-t0)*.15;
+    every = avg > 45 ? 3 : avg > 24 ? 2 : 1;
+   }
   }
-  draw(found, now);
+  shown = follow(shown, targets);
+  draw(shown, now);
   requestAnimationFrame(loop);
  })();
 };
