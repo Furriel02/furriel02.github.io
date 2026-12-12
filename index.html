@@ -80,6 +80,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 <div id="bottom">
  <div id="modes">
   <button data-m="esfera" class="on">Esfera</button>
+  <button data-m="terra">Terra</button>
   <button data-m="portal">Portal</button>
   <button data-m="caixas">Caixas</button>
   <button data-m="desenhar">Desenhar</button>
@@ -197,6 +198,7 @@ const HINTS = {
  portal:'<b>Pinça com as duas mãos</b> (polegar + indicador), junte e afaste',
  caixas:'<b>Faça pinça e arraste</b> pra criar uma caixa. Pinça parada = quadrado',
  desenhar:'<b>Faça pinça</b> (polegar + indicador) pra desenhar. Solte pra mover. Punho fechado = borracha',
+ terra:'<b>Pinça na Terra</b> e arraste pra girar. <b>Pinça com as duas mãos</b> e afaste pra aumentar ou gire pra torcer',
  jogo:'<b>Pong pra dois:</b> cada um levanta uma mão de um lado da tela e mexe pra cima e pra baixo pra rebater',
  objetos:'<b>Faça pinça em cima</b> de um objeto pra pegar, arraste e solte onde quiser. Botão + adiciona mais',
  gestos:'<b>Six seven:</b> as duas mãos subindo e descendo alternado. Tente também joinha e coração com as mãos'
@@ -209,7 +211,8 @@ function setMode(m){
  S.mode = m; frameOn = false; drags = []; save();
  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m===m));
  setHint(performance.now()-lastSeen < 1000);
- toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos', objetos:'Objetos', jogo:'Pong pra dois'}[m]);
+ toast({esfera:'Esfera de energia', portal:'Portal térmico', caixas:'Caixas de pinça', desenhar:'Desenho no ar', gestos:'Gestos', objetos:'Objetos', jogo:'Pong pra dois', terra:'Terra 3D'}[m]);
+ if (m==='terra') loadTerra();
  if (m==='jogo') resetGame();
  $('add').hidden = m!=='objetos'; $('undo').hidden = m!=='desenhar';
  if (m==='gestos') loadSeg();
@@ -233,7 +236,7 @@ $('tLines').onclick = () => { S.lines = !S.lines; save(); syncSheet(); };
 $('tGlow').onclick = () => { S.glow = !S.glow; save(); syncSheet(); };
 const sheet = open => { $('sheet').classList.toggle('open', open); $('scrim').classList.toggle('on', open); };
 $('opts').onclick = () => sheet(true); $('closeSheet').onclick = $('scrim').onclick = () => sheet(false);
-$('clear').onclick = () => { if (S.mode==='jogo'){ resetGame(); toast('Placar zerado'); return; } if (S.mode==='objetos'){ resetObjs(); toast('Objetos de volta ao início'); return; } boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; inkDirty = true; toast('Limpo'); };
+$('clear').onclick = () => { if (S.mode==='terra'){ TR.r = 0; TR.vel = {x:0,y:0}; toast('Terra de volta ao centro'); return; } if (S.mode==='jogo'){ resetGame(); toast('Placar zerado'); return; } if (S.mode==='objetos'){ resetObjs(); toast('Objetos de volta ao início'); return; } boxes = []; drags = []; frameOn = false; orbs.length = 0; strokes = []; cur = []; inkDirty = true; toast('Limpo'); };
 $('hide').onclick = () => { document.body.classList.add('ui-hidden'); toast('Toque na tela pra mostrar os botões'); };
 cv.onclick = () => document.body.classList.remove('ui-hidden');
 $('flip').onclick = async () => {
@@ -792,6 +795,112 @@ function jogo(hands, dt, now){
  g.restore();
 }
 
+// ---------- Terra 3D ----------
+let T = null, terraLoading = false;
+const TR = {cx:0, cy:0, r:0, vel:{x:0,y:0}, grab:[null,null], two:null};
+async function loadTerra(){
+ if (T || terraLoading) return;
+ terraLoading = true;
+ try {
+  const THREE = await import('./assets/three.module.min.js');
+  const ren = new THREE.WebGLRenderer({alpha:true, antialias:true});
+  ren.setClearColor(0x000000, 0); ren.outputColorSpace = THREE.LinearSRGBColorSpace;
+  const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1,1,1,-1,-5000,5000);
+  const tl = new THREE.TextureLoader(), tex = f => { const t = tl.load('assets/terra/' + f); t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; return t; };
+  const sun = new THREE.Vector3(-.55, .35, .75).normalize();
+  const earthMat = new THREE.ShaderMaterial({
+   uniforms:{day:{value:tex('dia.jpg')}, night:{value:tex('noite.jpg')}, sun:{value:sun}},
+   vertexShader:`varying vec2 vUv; varying vec3 vN; void main(){ vUv = uv; vN = normalize(normalMatrix*normal); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+   fragmentShader:`uniform sampler2D day, night; uniform vec3 sun; varying vec2 vUv; varying vec3 vN;
+    void main(){
+     vec3 n = normalize(vN); float d = dot(n, sun);
+     vec3 dayC = texture2D(day, vUv).rgb * (0.18 + 1.05*max(d,0.));
+     vec3 nightC = texture2D(night, vUv).rgb * 1.4;
+     vec3 c = mix(nightC, dayC, smoothstep(-0.15, 0.2, d));
+     float rim = pow(1. - max(n.z, 0.), 3.);
+     c += vec3(.3,.6,1.) * rim * (0.35 + 0.65*smoothstep(-0.3, 0.5, d));
+     gl_FragColor = vec4(clamp(c, 0., 1.), 1.);
+    }`
+  });
+  const earth = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), earthMat);
+  const atm = new THREE.Mesh(new THREE.SphereGeometry(1.14, 64, 48), new THREE.ShaderMaterial({
+   uniforms:{sun:{value:sun}}, side:THREE.BackSide, transparent:true, depthWrite:false,
+   vertexShader:`varying vec3 vN; void main(){ vN = normalize(normalMatrix*normal); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+   fragmentShader:`uniform vec3 sun; varying vec3 vN; void main(){ float i = pow(smoothstep(0.0, 0.5, -vN.z), 1.6); gl_FragColor = vec4(.4,.7,1., i*.85); }`
+  }));
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.MeshLambertMaterial({color:0xb9b4aa}));
+  const light = new THREE.DirectionalLight(0xffffff, 2.2); light.position.copy(sun);
+  scene.add(earth, atm, moon, light, new THREE.AmbientLight(0xffffff, .12));
+  earth.rotation.set(.35, -1.6, 0);
+  T = {THREE, ren, scene, cam, earth, atm, moon, ma:0, w:0, h:0, q:new THREE.Quaternion(), ax:new THREE.Vector3()};
+ } catch(e){ console.error(e); toast('Não deu pra carregar a Terra'); }
+ terraLoading = false;
+}
+function spin(ax, ay, ang){                // gira a Terra em volta de um eixo da tela
+ if (!ang) return;
+ T.ax.set(ax, ay, 0).normalize(); T.q.setFromAxisAngle(T.ax, ang);
+ T.earth.quaternion.premultiply(T.q);
+}
+function terra(slots, dt){
+ const W = cv.width, H = cv.height, V = view(), M = Math.min(V.w, V.h), col = COLORS[S.color];
+ if (!T){
+  if (!terraLoading) loadTerra();
+  g.font = `600 ${(M*.05)|0}px Sora, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('Carregando a Terra…', W/2, H/2);
+  return;
+ }
+ if (!TR.r){ TR.cx = W/2; TR.cy = V.y0 + V.h*.45; TR.r = M*.26; }
+ if (T.w !== W || T.h !== H){
+  T.ren.setSize(W, H, false); T.w = W; T.h = H;
+  Object.assign(T.cam, {left:-W/2, right:W/2, top:H/2, bottom:-H/2}); T.cam.updateProjectionMatrix();
+ }
+ // mãos
+ const pins = [];
+ slots.forEach((h,i) => { if (h && h.pinch) pins.push({i, p:mid(h[4],h[8])}); else TR.grab[i] = null; });
+ const cursors = slots.map(h => h && mid(h[4],h[8])).filter(Boolean);
+ let held = false;
+ if (pins.length === 2){
+  const [a,b] = pins, d = dist(a.p,b.p), m = mid(a.p,b.p), ang = Math.atan2(b.p.y-a.p.y, b.p.x-a.p.x);
+  if (!TR.two) TR.two = {d0:d, r0:TR.r, m0:m, c0:{x:TR.cx, y:TR.cy}, ang};
+  const t2 = TR.two;
+  TR.r = Math.max(M*.08, Math.min(M*.9, t2.r0 * d/Math.max(20, t2.d0)));
+  TR.cx = t2.c0.x + (m.x - t2.m0.x); TR.cy = t2.c0.y + (m.y - t2.m0.y);
+  let da = ang - t2.ang; if (da > Math.PI) da -= 2*Math.PI; if (da < -Math.PI) da += 2*Math.PI;
+  T.q.setFromAxisAngle(T.ax.set(0,0,1), -da); T.earth.quaternion.premultiply(T.q); t2.ang = ang;
+  TR.grab = [null,null]; TR.vel = {x:0, y:0}; held = true;
+ } else {
+  TR.two = null;
+  for (const {i,p} of pins){
+   if (!TR.grab[i] && dist(p, {x:TR.cx, y:TR.cy}) < TR.r*1.35) TR.grab[i] = {last:p};
+   const gb = TR.grab[i]; if (!gb) continue;
+   const dx = p.x - gb.last.x, dy = p.y - gb.last.y;
+   spin(dy, dx, Math.hypot(dx,dy)/TR.r);
+   TR.vel = {x:dx/Math.max(dt,.008), y:dy/Math.max(dt,.008)}; gb.last = p; held = true;
+  }
+ }
+ if (!held){                                   // solta: continua girando e vai parando; parada, gira devagar sozinha
+  const vx = TR.vel.x*dt, vy = TR.vel.y*dt;
+  spin(vy, vx, Math.hypot(vx,vy)/TR.r);
+  const k = Math.pow(.25, dt); TR.vel.x *= k; TR.vel.y *= k;
+  if (Math.hypot(TR.vel.x, TR.vel.y) < TR.r*.15){ T.q.setFromAxisAngle(T.ax.set(0,1,0), dt*.12); T.earth.quaternion.premultiply(T.q); }
+ }
+ // posição, tamanho e lua
+ const x = TR.cx - W/2, y = H/2 - TR.cy;
+ T.earth.position.set(x, y, 0); T.earth.scale.setScalar(TR.r);
+ T.atm.position.set(x, y, 0); T.atm.scale.setScalar(TR.r);
+ T.ma += dt*.35;
+ T.moon.position.set(x + Math.cos(T.ma)*TR.r*2.1, y + Math.sin(T.ma)*TR.r*.35, Math.sin(T.ma)*TR.r*2.1);
+ T.moon.scale.setScalar(TR.r*.27);
+ T.ren.render(T.scene, T.cam);
+ g.drawImage(T.ren.domElement, 0, 0);
+ // retorno visual
+ if (held){ g.beginPath(); g.arc(TR.cx, TR.cy, TR.r*1.18, 0, 7); g.strokeStyle = rgba(col.mid,.8); g.lineWidth = 3; g.setLineDash([12,10]); g.stroke(); g.setLineDash([]); }
+ for (const c of cursors){
+  const pin = pins.some(q => q.p.x===c.x && q.p.y===c.y);
+  g.beginPath(); g.arc(c.x, c.y, M*(pin ? .018 : .026), 0, 7); g.lineWidth = 3; g.strokeStyle = rgba(col.mid,.95); g.stroke();
+  if (pin){ g.fillStyle = rgba(col.mid,.6); g.fill(); }
+ }
+}
+
 function drawHands(hands){
  const c = COLORS[S.color];
  for (const h of hands){
@@ -820,6 +929,7 @@ function draw(landmarks, now){
  else if (S.mode==='desenhar') desenhar(slots);
  else if (S.mode==='objetos') objetos(slots, dt);
  else if (S.mode==='jogo') jogo(hands, dt, now);
+ else if (S.mode==='terra') terra(slots, dt);
  else gestos(hands, dt, now);
  if (S.lines) drawHands(hands);
  if (recorder){ const s = ((now-recStart)/1000)|0; $('recTime').textContent = `${s/60|0}:${String(s%60).padStart(2,'0')}`; }
